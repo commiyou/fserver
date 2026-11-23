@@ -79,7 +79,7 @@ def _file_open_url(path: Path) -> str:
     suffix = path.suffix.lower()
     if suffix == ".md":
         return _route_url("/md", path)
-    if suffix == ".tsv":
+    if suffix in {".tsv", ".xlsx"}:
         return _route_url("/tsv", path)
     if suffix == ".csv":
         return f"{_route_url('/tsv', path)}?delim=%2C"
@@ -88,7 +88,7 @@ def _file_open_url(path: Path) -> str:
 
 def _file_preview_url(path: Path) -> str | None:
     """Return a preview URL only for document formats with a dedicated viewer."""
-    if path.suffix.lower() in {".md", ".tsv", ".csv"}:
+    if path.suffix.lower() in {".md", ".tsv", ".csv", ".xlsx"}:
         return _file_open_url(path)
     return None
 
@@ -311,7 +311,7 @@ def read_file(
         return None
     if path.is_file():
         print(path.suffix, file=sys.stderr)
-        if path.suffix == ".xlsx":
+        if path.suffix.lower() == ".xlsx":
             df = pd.read_excel(path)
         elif path.suffix in {".json", ".ndjson"}:
             df = pd.read_json(path, dtype=str, lines=True)

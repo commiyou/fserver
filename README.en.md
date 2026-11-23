@@ -11,7 +11,7 @@ A lightweight file server and data viewer for engineers. It provides directory b
 - Browse local directories and files with URL paths that map directly to the filesystem.
 - Load directory listings through `GET /api/list/{path}` and render them with Tabulator.
 - Copy the current absolute directory, Markdown, or table path with one click.
-- Filename clicks open Markdown for `.md`, the table viewer for `.tsv`/`.csv`, and download all other files.
+- Filename clicks open Markdown for `.md`, the table viewer for `.tsv`/`.csv`/`.xlsx`, and download all other files.
 - The list and Markdown pages share the same breadcrumb component, with horizontal scrolling for long paths.
 - Upload files to a target directory through the UI or API.
 - Download original files.
@@ -142,7 +142,7 @@ Override the server address with `--host`, `--port`, and `--scheme`. Defaults ar
 
 ### Browse and view
 
-- `GET /list/{path}`: Browse a directory. `.md`, `.tsv`, and `.csv` files open a viewer; other files download.
+- `GET /list/{path}`: Browse a directory. `.md`, `.tsv`, `.csv`, and `.xlsx` files open a viewer; other files download.
 - `GET /api/list/{path}`: Return absolute path, directory entries, metadata, breadcrumbs, and default-open/preview/download URLs as JSON.
 - `GET /tsv/{path}`: Open the Tabulator tabular viewer.
   - `start`: Starting row, default `0`.

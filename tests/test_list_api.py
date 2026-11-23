@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import tempfile
 import unittest
 from pathlib import Path
 
 import fserver
+import pandas as pd
 from starlette.requests import Request
 
 
@@ -127,6 +129,63 @@ class ListApiTests(unittest.TestCase):
             response.headers["location"],
             "/download/tests/fixtures/plain.txt",
         )
+
+    def test_xlsx_urls_open_the_table_viewer(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            workbook_path = Path(temp_dir) / "sample.xlsx"
+            pd.DataFrame({"name": ["example"], "count": [1]}).to_excel(
+                workbook_path,
+                index=False,
+            )
+
+            files = {
+                item["name"]: item
+                for item in fserver.get_directory_contents(temp_dir)
+            }
+            sample = files["sample.xlsx"]
+
+            self.assertTrue(sample["url"].startswith("/tsv/"))
+            self.assertEqual(sample["url"], sample["preview_url"])
+            self.assertTrue(sample["download_url"].startswith("/download/"))
+
+            list_route = fserver._route_url("/list", workbook_path)
+            request = Request(
+                {
+                    "type": "http",
+                    "method": "GET",
+                    "path": list_route,
+                    "raw_path": list_route.encode(),
+                    "headers": [],
+                    "query_string": b"",
+                    "scheme": "http",
+                    "server": ("testserver", 80),
+                    "client": ("testclient", 1),
+                }
+            )
+            response = asyncio.run(fserver.list_files(request, workbook_path))
+
+            self.assertEqual(response.status_code, 307)
+            table_route = response.headers["location"]
+            self.assertTrue(table_route.startswith("/tsv/"))
+
+            table_request = Request(
+                {
+                    "type": "http",
+                    "method": "GET",
+                    "path": table_route,
+                    "raw_path": table_route.encode(),
+                    "headers": [],
+                    "query_string": b"",
+                    "scheme": "http",
+                    "server": ("testserver", 80),
+                    "client": ("testclient", 1),
+                }
+            )
+            table_response = asyncio.run(
+                fserver.read_tsv(table_request, str(workbook_path))
+            )
+
+            self.assertEqual(table_response.template.name, "tsv.html")
 
 
 if __name__ == "__main__":

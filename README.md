@@ -11,7 +11,7 @@
 - 浏览本地目录和文件，目录路径与 URL 直接对应。
 - 目录列表通过 `GET /api/list/{path}` JSON API 加载，前端使用 Tabulator。
 - 目录页、Markdown 页和表格页均可一键复制当前绝对路径。
-- 文件名点击规则：`.md` 打开 Markdown，`.tsv`/`.csv` 打开表格，其他文件直接下载。
+- 文件名点击规则：`.md` 打开 Markdown，`.tsv`/`.csv`/`.xlsx` 打开表格，其他文件直接下载。
 - list 与 Markdown 页面共用同一套面包屑组件，长路径可横向滚动。
 - 将文件拖拽或通过 API 上传到指定目录。
 - 下载原始文件。
@@ -142,7 +142,7 @@ fp --html README.md              # 在 README.md 旁生成 README.html
 
 ### 浏览和查看
 
-- `GET /list/{path}`：浏览目录；如果是 `.md`、`.tsv` 或 `.csv` 文件则跳转预览，其他文件跳转下载。
+- `GET /list/{path}`：浏览目录；如果是 `.md`、`.tsv`、`.csv` 或 `.xlsx` 文件则跳转预览，其他文件跳转下载。
 - `GET /api/list/{path}`：返回绝对路径、目录项、元数据、面包屑和文件默认打开/预览/下载 URL。
 - `GET /tsv/{path}`：Tabulator 表格查看器。
   - `start`：起始行，默认 `0`。
