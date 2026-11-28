@@ -52,8 +52,8 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 git clone <repo_url>
 cd fserver
 
-# 创建 .venv，安装依赖，并安装当前项目
-uv sync
+# 创建 .venv、安装依赖，并把 fp 安装到 ~/.local/bin
+make install
 ```
 
 ### 1. 启动服务
@@ -88,19 +88,25 @@ make run HOST=127.0.0.1 PORT=8113
 
 ### 2. 安装并调用 `fp`
 
-`uv sync` 安装当前项目时，会根据 `pyproject.toml` 的脚本配置生成：
-
-```text
-.venv/bin/fp
-```
-
-确认 bin 已生成：
+`make install` 会先通过 `uv sync` 创建项目环境，再链接 `.venv/bin/fp` 到
+`~/.local/bin/fp`。如果该目录已经在 `PATH` 中，可以直接在任意目录运行：
 
 ```bash
-ls -l .venv/bin/fp
+fp README.md
 ```
 
-直接调用 bin：
+可以指定其他安装前缀：
+
+```bash
+make install PREFIX="$HOME/.local"
+```
+
+安装入口指向当前仓库的虚拟环境，因此修改代码后会立即生效；如果移动或删除仓库，需要在新位置重新执行 `make install`。
+
+如果 zsh 配置里已经有旧的 `fp()` shell 函数，它会遮蔽 `~/.local/bin/fp`。删除旧函数后重新打开
+终端，或在当前会话执行 `unfunction fp`。
+
+项目内生成的 `.venv/bin/fp` 仍然可用：
 
 ```bash
 .venv/bin/fp README.md
@@ -132,9 +138,21 @@ Markdown 文件会输出预览和交互式 HTML 下载地址；表格文件会�
 fp --host bddwd-acg-tge43qlalf9.bddwd.baidu.com --port 8113 README.md
 fp --format json README.md
 fp --html README.md              # 在 README.md 旁生成 README.html
+fp -d templates                  # 按名称查找目录
 ```
 
 `--html`（别名 `--export-html`）会使用与 `/md/` 页面相同的渲染器，将每个 Markdown 输入直接转换成同目录、同名的 `.html` 文件；若目标已存在则覆盖。
+
+安装了 `fzf` 时，不带目录分隔符的裸文件名会按完整 basename 递归查找，当前目录里的同名文件也计入候选；
+只有唯一结果时直接使用，有多个结果时进入选择器。例如当前目录和子目录都有 `data.tsv`：
+
+```bash
+fp data.tsv
+```
+
+没有 `fzf` 时行为保持原样：只把参数当作直接路径。也可以显式使用 `--no-fzf` 恢复这一行为。
+`fd` 是可选加速项，存在时用于查找，否则回退到文件系统遍历。可通过可重复的
+`--fzf-arg` 向 `fzf` 透传参数。
 
 可通过 `--host`、`--port` 和 `--scheme` 覆盖服务器地址，默认值为本机主机名、`8113` 和 `http`。macOS 默认使用 `socket.gethostname()`，避免 `socket.getfqdn()` 将回环地址反向解析为 `1.0.0.127.in-addr.arpa`。
 

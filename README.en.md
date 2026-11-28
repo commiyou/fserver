@@ -52,8 +52,8 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 git clone <repo_url>
 cd fserver
 
-# Create .venv, install dependencies, and install the current project
-uv sync
+# Create .venv, install dependencies, and install fp in ~/.local/bin
+make install
 ```
 
 ### 1. Start the server
@@ -88,19 +88,26 @@ make run HOST=127.0.0.1 PORT=8113
 
 ### 2. Install and invoke `fp`
 
-When `uv sync` installs the current project, it creates this console-script executable from the `pyproject.toml` configuration:
-
-```text
-.venv/bin/fp
-```
-
-Check that the executable was created:
+`make install` creates the project environment with `uv sync`, then links `.venv/bin/fp` to
+`~/.local/bin/fp`. If that directory is on `PATH`, the command works from any directory:
 
 ```bash
-ls -l .venv/bin/fp
+fp README.md
 ```
 
-Invoke the executable directly:
+Choose another installation prefix with:
+
+```bash
+make install PREFIX="$HOME/.local"
+```
+
+The installed entry point targets this checkout's virtual environment, so source changes take
+effect immediately. Re-run `make install` if the checkout moves.
+
+An existing zsh `fp()` shell function shadows `~/.local/bin/fp`. Remove the old function and open
+a new terminal, or run `unfunction fp` in the current session.
+
+The project-local `.venv/bin/fp` executable remains available:
 
 ```bash
 .venv/bin/fp README.md
@@ -132,9 +139,22 @@ Markdown files print preview and interactive HTML download URLs. Tabular files p
 fp --host bddwd-acg-tge43qlalf9.bddwd.baidu.com --port 8113 README.md
 fp --format json README.md
 fp --html README.md              # Write README.html next to README.md
+fp -d templates                  # Find a directory by name
 ```
 
 `--html` (also available as `--export-html`) uses the same renderer as the `/md/` page to convert each Markdown input directly to a same-name `.html` file in the source directory. An existing target is overwritten.
+
+With `fzf` installed, a bare filename without directory separators is searched recursively by exact
+basename, including an identically named file in the current directory. A unique result is used
+directly; multiple results open the selector:
+
+```bash
+fp data.tsv
+```
+
+Without `fzf`, arguments retain their original behavior as direct paths. Use `--no-fzf` to force
+that behavior when `fzf` is installed. `fd` optionally accelerates lookup and falls back to
+filesystem traversal. Repeat `--fzf-arg` to pass arguments to `fzf`.
 
 Override the server address with `--host`, `--port`, and `--scheme`. Defaults are the local hostname, `8113`, and `http`. On macOS, the hostname comes from `socket.gethostname()` so a loopback reverse lookup cannot produce `1.0.0.127.in-addr.arpa`.
 

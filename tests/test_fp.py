@@ -4,7 +4,7 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import chdir, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -77,6 +77,119 @@ class HtmlExportTests(unittest.TestCase):
             self.assertEqual(exit_code, 1)
             self.assertFalse(text_path.with_suffix(".html").exists())
 
+
+class PathPickerTests(unittest.TestCase):
+    def test_unique_nested_basename_is_resolved_with_fzf(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            nested = root / "a" / "b"
+            nested.mkdir(parents=True)
+            target = nested / "picker-fixture.md"
+            target.write_text("# README\n", encoding="utf-8")
+
+            with (
+                chdir(root),
+                patch.object(fp.shutil, "which", return_value="/usr/bin/fzf"),
+                patch.object(fp, "find_named_paths", return_value=[target.resolve()]),
+                patch.object(fp, "select_with_fzf") as select,
+            ):
+                resolved = fp.resolve_input_path("picker-fixture.md", directory=False, fzf_args=[], use_fzf=True)
+
+            self.assertEqual(resolved, target.resolve())
+            select.assert_not_called()
+
+    def test_existing_basename_is_still_searchable_with_fzf(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            direct = root / "data.txt"
+            nested = root / "nested" / "data.txt"
+            nested.parent.mkdir()
+            direct.write_text("direct\n", encoding="utf-8")
+            nested.write_text("nested\n", encoding="utf-8")
+
+            with (
+                chdir(root),
+                patch.object(fp.shutil, "which", return_value="/usr/bin/fzf"),
+                patch.object(fp, "find_named_paths", return_value=[nested.resolve()]),
+                patch.object(fp, "select_with_fzf", return_value=nested.resolve()) as select,
+            ):
+                resolved = fp.resolve_input_path("data.txt", directory=False, fzf_args=[], use_fzf=True)
+
+            self.assertEqual(resolved, nested.resolve())
+            select.assert_called_once()
+
+    def test_existing_path_wins_without_fzf(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            direct = root / "data.txt"
+            nested = root / "nested" / "data.txt"
+            nested.parent.mkdir()
+            direct.write_text("direct\n", encoding="utf-8")
+            nested.write_text("nested\n", encoding="utf-8")
+
+            with (
+                chdir(root),
+                patch.object(fp, "find_named_paths") as find,
+            ):
+                resolved = fp.resolve_input_path("data.txt", directory=False, fzf_args=[], use_fzf=False)
+
+            self.assertEqual(resolved, direct.resolve())
+            find.assert_not_called()
+
+    def test_missing_bare_name_without_fzf_does_not_search(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            nested = root / "nested" / "data.txt"
+            nested.parent.mkdir()
+            nested.write_text("nested\n", encoding="utf-8")
+
+            stderr = io.StringIO()
+            with (
+                chdir(root),
+                patch.object(fp, "find_named_paths") as find,
+                patch("sys.stderr", stderr),
+            ):
+                resolved = fp.resolve_input_path("data.txt", directory=False, fzf_args=[], use_fzf=False)
+
+            self.assertIsNone(resolved)
+            find.assert_not_called()
+            self.assertIn("can NOT find data.txt", stderr.getvalue())
+
+    def test_directory_lookup_only_returns_directories(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            target = root / "source"
+            target.mkdir()
+            (root / "file.txt").write_text("not a directory\n", encoding="utf-8")
+
+            with (
+                chdir(root),
+                patch.object(fp.shutil, "which", return_value="/usr/bin/fzf"),
+                patch.object(fp, "find_named_paths", return_value=[target.resolve()]),
+            ):
+                resolved = fp.resolve_input_path("source", directory=True, fzf_args=[], use_fzf=True)
+
+            self.assertEqual(resolved, target.resolve())
+
+    def test_multiple_matches_are_passed_to_fzf(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            first = root / "first" / "data.txt"
+            second = root / "second" / "data.txt"
+            first.parent.mkdir()
+            second.parent.mkdir()
+            first.write_text("first\n", encoding="utf-8")
+            second.write_text("second\n", encoding="utf-8")
+
+            with (
+                patch.object(fp, "find_named_paths", return_value=[first.resolve(), second.resolve()]),
+                patch.object(fp.shutil, "which", return_value="/usr/bin/fzf"),
+                patch.object(fp, "select_with_fzf", return_value=second.resolve()) as select,
+            ):
+                resolved = fp.resolve_input_path("data.txt", directory=False, fzf_args=[], use_fzf=True)
+
+            self.assertEqual(resolved, second.resolve())
+            select.assert_called_once()
 
 if __name__ == "__main__":
     unittest.main()

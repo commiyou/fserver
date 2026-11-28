@@ -3,13 +3,15 @@ SHELL := /bin/sh
 HOST ?= 0.0.0.0
 PORT ?= 8000
 ARGS ?= .
+PREFIX ?= $(HOME)/.local
+BINDIR ?= $(PREFIX)/bin
 
 .PHONY: help install sync run serve fp build
 
 help:
 	@printf '%s\n' \
 		'Available targets:' \
-		'  make install                 Install the project and dependencies (enables fp)' \
+		'  make install                 Install dependencies and fp in ~/.local/bin' \
 		'  make sync                    Alias for make install' \
 		'  make run                     Start uvicorn with reload (default port 8000)' \
 		'  make serve                   Start fserver.py (default port 8113)' \
@@ -18,6 +20,9 @@ help:
 
 install:
 	uv sync
+	@mkdir -p "$(BINDIR)"
+	@ln -sfn "$(CURDIR)/.venv/bin/fp" "$(BINDIR)/fp"
+	@printf 'Installed fp to %s/fp\n' "$(BINDIR)"
 
 sync: install
 
