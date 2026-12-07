@@ -563,24 +563,43 @@ _MD_TABLE_RE = re.compile(r"<table(?:\s[^>]*)?>.*?</table>", re.IGNORECASE | re.
 
 
 def _wrap_markdown_tables(html_body: str) -> str:
-    """Wrap rendered Markdown tables in a keyboard-accessible scroll viewport."""
+    """Give each rendered table a copy toolbar and accessible scroll viewport."""
     table_index = 0
 
     def _sub(match: re.Match) -> str:
         nonlocal table_index
         table_index += 1
         return (
+            '<div class="markdown-table-wrapper">'
+            '<div class="markdown-table-toolbar">'
+            '<button class="copy-table-button" type="button" aria-live="polite" '
+            f'aria-label="复制表格 {table_index}" '
+            'title="复制整个表格（含表头），可粘贴到 Excel 或文档">复制表格</button>'
+            '</div>'
             f'<div class="markdown-table-scroll" tabindex="0" role="region" '
             f'aria-label="表格 {table_index}，可横向、纵向滚动并调整列宽" '
-            f'data-markdown-table="{table_index}">{match.group(0)}</div>'
+            f'data-markdown-table="{table_index}">{match.group(0)}</div></div>'
         )
 
     return _MD_TABLE_RE.sub(_sub, html_body)
 
 
 def _mermaid_fence(source, language, css_class, options, md, **kwargs):
-    """Emit mermaid source as escaped text; mermaid.js reads it from its HTML-decoded text."""
-    return f'<div class="mermaid">{html_mod.escape(source)}</div>'
+    """Keep copyable source around the element mermaid.js turns into an SVG."""
+    escaped_source = html_mod.escape(source, quote=True)
+    return (
+        f'<div class="mermaid-figure" data-mermaid-source="{escaped_source}">'
+        '<div class="mermaid-toolbar">'
+        '<button class="mermaid-copy-button" type="button" data-mermaid-copy="source" '
+        'data-label="复制源码" aria-live="polite" '
+        'title="复制 Mermaid 源码">复制源码</button>'
+        '<button class="mermaid-copy-button" type="button" data-mermaid-copy="image" '
+        'data-label="复制图片" aria-live="polite" disabled '
+        'title="图表渲染后可复制图片">复制图片</button>'
+        '</div>'
+        f'<div class="mermaid">{html_mod.escape(source)}</div>'
+        '</div>'
+    )
 
 
 def _new_md_converter() -> md_lib.Markdown:
@@ -713,13 +732,57 @@ async def render_md(request: Request, file_path: str) -> Response:
       box-shadow: 0 1px 3px rgba(0,0,0,.06);
     }}
     /* Markdown tables get a dedicated two-axis scroll viewport and sticky header. */
+    .markdown-table-wrapper {{ margin: 16px 0; }}
+    .markdown-table-toolbar {{
+      display: flex;
+      justify-content: flex-end;
+      margin-bottom: 6px;
+    }}
+    .copy-table-button {{
+      padding: 4px 10px;
+      border: 1px solid #d0d7de;
+      border-radius: 4px;
+      background: #f6f8fa;
+      color: #57606a;
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }}
+    .copy-table-button:hover {{ background: #eef1f4; border-color: #8c959f; }}
+    .copy-table-button:focus-visible {{ outline: 2px solid #0969da; outline-offset: 2px; }}
+    .copy-table-button[aria-busy="true"] {{ cursor: wait; }}
+    .copy-table-button.copied {{ background: #dafbe1; border-color: #aceebb; color: #1a7f37; }}
+    .copy-table-button.copy-failed {{ color: #cf222e; }}
+    .mermaid-figure {{ margin: 16px 0; }}
+    .mermaid-toolbar {{
+      display: flex;
+      justify-content: flex-end;
+      gap: 6px;
+      margin-bottom: 6px;
+    }}
+    .mermaid-copy-button {{
+      padding: 4px 10px;
+      border: 1px solid #d0d7de;
+      border-radius: 4px;
+      background: #f6f8fa;
+      color: #57606a;
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }}
+    .mermaid-copy-button:hover:not(:disabled) {{ background: #eef1f4; border-color: #8c959f; }}
+    .mermaid-copy-button:focus-visible {{ outline: 2px solid #0969da; outline-offset: 2px; }}
+    .mermaid-copy-button:disabled {{ cursor: not-allowed; opacity: .55; }}
+    .mermaid-copy-button[aria-busy="true"] {{ cursor: wait; }}
+    .mermaid-copy-button.copied {{ background: #dafbe1; border-color: #aceebb; color: #1a7f37; }}
+    .mermaid-copy-button.copy-failed {{ color: #cf222e; }}
     .markdown-table-scroll {{
       position: relative;
       display: block;
       width: 100%;
       max-width: 100%;
       max-height: 80vh;
-      margin: 16px 0;
+      margin: 0;
       overflow: auto;
       /* Vertical wheel scrolling chains to the page at the table's top/bottom;
          horizontal overscroll stays contained to avoid back-swipe navigation. */
@@ -896,6 +959,112 @@ async def render_md(request: Request, file_path: str) -> Response:
 {html_body}
     </article>
   </div>
+  <script id="markdown-table-copy-script">
+    (function() {{
+      function tableClipboardData(table) {{
+        var cleanTable = document.createElement('table');
+        var rows = Array.from(table.rows).map(function(row) {{
+          var cleanRow = document.createElement('tr');
+          cleanTable.appendChild(cleanRow);
+          return Array.from(row.cells).map(function(cell) {{
+            var text = cell.innerText.replace(/\\r\\n?/g, '\\n').trim();
+            var cleanCell = document.createElement(cell.tagName.toLowerCase());
+            cleanCell.textContent = text;
+            cleanCell.colSpan = cell.colSpan;
+            cleanCell.rowSpan = cell.rowSpan;
+            cleanCell.style.whiteSpace = 'pre-wrap';
+            cleanRow.appendChild(cleanCell);
+            // Quote embedded separators/newlines so spreadsheet paste keeps cells intact.
+            return /[\\t\\n"]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+          }}).join('\\t');
+        }});
+        return {{ text: rows.join('\\n'), html: cleanTable.outerHTML }};
+      }}
+
+      function fallbackCopy(data) {{
+        var activeElement = document.activeElement;
+        var selection = window.getSelection();
+        var ranges = [];
+        for (var i = 0; selection && i < selection.rangeCount; i++) {{
+          ranges.push(selection.getRangeAt(i).cloneRange());
+        }}
+        var textarea = document.createElement('textarea');
+        textarea.value = data.text;
+        textarea.style.cssText = 'position:fixed;left:-9999px;top:0';
+        function onCopy(event) {{
+          if (!event.clipboardData) return;
+          event.clipboardData.setData('text/plain', data.text);
+          event.clipboardData.setData('text/html', data.html);
+          event.preventDefault();
+        }}
+        document.body.appendChild(textarea);
+        document.addEventListener('copy', onCopy);
+        try {{
+          textarea.focus();
+          textarea.select();
+          if (!document.execCommand('copy')) throw new Error('Copy was denied');
+        }} finally {{
+          document.removeEventListener('copy', onCopy);
+          textarea.remove();
+          if (activeElement) activeElement.focus({{ preventScroll: true }});
+          if (selection) {{
+            selection.removeAllRanges();
+            ranges.forEach(function(range) {{ selection.addRange(range); }});
+          }}
+        }}
+      }}
+
+      async function copyTable(table) {{
+        var data = tableClipboardData(table);
+        if (navigator.clipboard && navigator.clipboard.write && window.ClipboardItem) {{
+          try {{
+            await navigator.clipboard.write([new ClipboardItem({{
+              'text/plain': new Blob([data.text], {{ type: 'text/plain' }}),
+              'text/html': new Blob([data.html], {{ type: 'text/html' }})
+            }})]);
+            return;
+          }} catch (_error) {{ /* Try plain text or the HTTP/file-compatible fallback. */ }}
+        }}
+        if (navigator.clipboard && navigator.clipboard.writeText) {{
+          try {{
+            await navigator.clipboard.writeText(data.text);
+            return;
+          }} catch (_error) {{ /* Clipboard permissions may be unavailable. */ }}
+        }}
+        fallbackCopy(data);
+      }}
+
+      document.querySelectorAll('.markdown-table-wrapper').forEach(function(wrapper) {{
+        var table = wrapper.querySelector('.markdown-table-scroll > table');
+        var button = wrapper.querySelector('.copy-table-button');
+        var resetTimer;
+        var copying = false;
+        button.addEventListener('click', async function() {{
+          if (copying) return;
+          copying = true;
+          window.clearTimeout(resetTimer);
+          button.setAttribute('aria-busy', 'true');
+          button.textContent = '复制中…';
+          button.classList.remove('copied', 'copy-failed');
+          try {{
+            await copyTable(table);
+            button.textContent = '已复制';
+            button.classList.add('copied');
+          }} catch (_error) {{
+            button.textContent = '复制失败，请重试';
+            button.classList.add('copy-failed');
+          }} finally {{
+            copying = false;
+            button.removeAttribute('aria-busy');
+            resetTimer = window.setTimeout(function() {{
+              button.textContent = '复制表格';
+              button.classList.remove('copied', 'copy-failed');
+            }}, 2000);
+          }}
+        }});
+      }});
+    }})();
+  </script>
   <script src="https://cdn.jsdelivr.net/npm/column-resizer@1.4.0/dist/column-resizer.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/mermaid/11.4.0/mermaid.min.js"></script>
   <script>
@@ -1061,6 +1230,219 @@ async def render_md(request: Request, file_path: str) -> Response:
       stage.addEventListener('pointerup', endDrag);
       stage.addEventListener('pointercancel', endDrag);
       stage.addEventListener('dblclick', fit);
+    }})();
+  </script>
+  <script id="mermaid-copy-script">
+    (function() {{
+      var CONTENT_TYPE = 'image/png';
+      var OUTPUT_SCALE = 2;
+      var MAX_CANVAS_EDGE = 4096;
+
+      function fallbackCopyText(text, button) {{
+        var activeElement = document.activeElement;
+        var selection = window.getSelection();
+        var ranges = [];
+        for (var i = 0; selection && i < selection.rangeCount; i++) {{
+          ranges.push(selection.getRangeAt(i).cloneRange());
+        }}
+        var textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.cssText = 'position:fixed;left:-9999px;top:0';
+        document.body.appendChild(textarea);
+        try {{
+          textarea.focus();
+          textarea.select();
+          if (!document.execCommand('copy')) throw new Error('Copy was denied');
+        }} finally {{
+          textarea.remove();
+          if (activeElement) activeElement.focus({{ preventScroll: true }});
+          if (selection) {{
+            selection.removeAllRanges();
+            ranges.forEach(function(range) {{ selection.addRange(range); }});
+          }}
+        }}
+      }}
+
+      async function copyText(text, button) {{
+        if (navigator.clipboard && navigator.clipboard.writeText) {{
+          try {{
+            await navigator.clipboard.writeText(text);
+            return;
+          }} catch (_error) {{ /* HTTP pages and denied permissions use execCommand. */ }}
+        }}
+        fallbackCopyText(text, button);
+      }}
+
+      function svgSize(svg) {{
+        var viewBox = svg.viewBox && svg.viewBox.baseVal;
+        var rect = svg.getBoundingClientRect();
+        return {{
+          x: viewBox && viewBox.width ? viewBox.x : 0,
+          y: viewBox && viewBox.height ? viewBox.y : 0,
+          width: viewBox && viewBox.width ? viewBox.width : (rect.width || 800),
+          height: viewBox && viewBox.height ? viewBox.height : (rect.height || 600)
+        }};
+      }}
+
+      function svgToPng(svg) {{
+        return new Promise(function(resolve, reject) {{
+          var size = svgSize(svg);
+          if (!size.width || !size.height) {{
+            reject(new Error('The diagram has no drawable size'));
+            return;
+          }}
+          var scale = Math.min(
+            OUTPUT_SCALE,
+            MAX_CANVAS_EDGE / Math.max(size.width, size.height)
+          );
+          var canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.ceil(size.width * scale));
+          canvas.height = Math.max(1, Math.ceil(size.height * scale));
+
+          var clone = svg.cloneNode(true);
+          clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+          clone.setAttribute('width', String(size.width));
+          clone.setAttribute('height', String(size.height));
+          if (size.x || size.y) {{
+            clone.setAttribute(
+              'viewBox',
+              [size.x, size.y, size.width, size.height].join(' ')
+            );
+          }}
+          var source = new XMLSerializer().serializeToString(clone);
+          var svgUrl = URL.createObjectURL(
+            new Blob([source], {{ type: 'image/svg+xml;charset=utf-8' }})
+          );
+          var image = new Image();
+          image.onload = function() {{
+            URL.revokeObjectURL(svgUrl);
+            try {{
+              var context = canvas.getContext('2d');
+              context.fillStyle = '#fff';
+              context.fillRect(0, 0, canvas.width, canvas.height);
+              context.drawImage(image, 0, 0, canvas.width, canvas.height);
+              canvas.toBlob(function(blob) {{
+                if (blob) resolve(blob);
+                else reject(new Error('Could not encode the diagram as PNG'));
+              }}, CONTENT_TYPE);
+            }} catch (error) {{
+              reject(error);
+            }}
+          }};
+          image.onerror = function() {{
+            URL.revokeObjectURL(svgUrl);
+            reject(new Error('Could not render the diagram as an image'));
+          }};
+          image.src = svgUrl;
+        }});
+      }}
+
+      function blobToDataUrl(blob) {{
+        return new Promise(function(resolve, reject) {{
+          var reader = new FileReader();
+          reader.onload = function() {{ resolve(reader.result); }};
+          reader.onerror = function() {{ reject(reader.error || new Error('Could not read image')); }};
+          reader.readAsDataURL(blob);
+        }});
+      }}
+
+      async function fallbackCopyImage(blob) {{
+        var dataUrl = await blobToDataUrl(blob);
+        var activeElement = document.activeElement;
+        var selection = window.getSelection();
+        var ranges = [];
+        for (var i = 0; selection && i < selection.rangeCount; i++) {{
+          ranges.push(selection.getRangeAt(i).cloneRange());
+        }}
+        var holder = document.createElement('div');
+        holder.contentEditable = 'true';
+        holder.style.cssText = 'position:fixed;left:-99999px;top:0';
+        var image = document.createElement('img');
+        image.src = dataUrl;
+        image.alt = 'Mermaid 图表';
+        holder.appendChild(image);
+        document.body.appendChild(holder);
+        try {{
+          var range = document.createRange();
+          range.selectNodeContents(holder);
+          var selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          if (!document.execCommand('copy')) throw new Error('Image copy was denied');
+        }} finally {{
+          holder.remove();
+          if (activeElement) activeElement.focus({{ preventScroll: true }});
+          if (selection) {{
+            selection.removeAllRanges();
+            ranges.forEach(function(range) {{ selection.addRange(range); }});
+          }}
+        }}
+      }}
+
+      async function copyImage(button, figure) {{
+        var svg = figure.querySelector('.mermaid svg');
+        if (!svg) throw new Error('The diagram has not finished rendering');
+        var blob = await svgToPng(svg);
+        if (navigator.clipboard && navigator.clipboard.write && window.ClipboardItem) {{
+          try {{
+            var item = new ClipboardItem({{ [CONTENT_TYPE]: Promise.resolve(blob) }});
+            await navigator.clipboard.write([item]);
+            return;
+          }} catch (_error) {{ /* Fall back to rich HTML for plain HTTP pages. */ }}
+        }}
+        await fallbackCopyImage(blob);
+      }}
+
+      function syncImageButton(figure) {{
+        var button = figure.querySelector('[data-mermaid-copy="image"]');
+        var ready = Boolean(figure.querySelector('.mermaid svg'));
+        button.disabled = !ready;
+        button.title = ready
+          ? '复制图表为 PNG 图片'
+          : '图表渲染后可复制图片';
+        return ready;
+      }}
+
+      document.querySelectorAll('.mermaid-figure').forEach(function(figure) {{
+        var observer = new MutationObserver(function() {{
+          if (syncImageButton(figure)) observer.disconnect();
+        }});
+        var diagram = figure.querySelector('.mermaid');
+        if (diagram && !syncImageButton(figure)) {{
+          observer.observe(diagram, {{ childList: true, subtree: true }});
+        }}
+      }});
+
+      document.addEventListener('click', async function(event) {{
+        var button = event.target.closest && event.target.closest('.mermaid-copy-button');
+        if (!button || button.disabled || button.getAttribute('aria-busy') === 'true') return;
+        var figure = button.closest('.mermaid-figure');
+        var label = button.getAttribute('data-label') || '复制';
+        var resetTimer;
+        window.clearTimeout(button._resetTimer);
+        button.setAttribute('aria-busy', 'true');
+        button.textContent = '复制中…';
+        button.classList.remove('copied', 'copy-failed');
+        try {{
+          if (button.getAttribute('data-mermaid-copy') === 'source') {{
+            await copyText(figure.getAttribute('data-mermaid-source') || '', button);
+          }} else {{
+            await copyImage(button, figure);
+          }}
+          button.textContent = '已复制';
+          button.classList.add('copied');
+        }} catch (_error) {{
+          button.textContent = '复制失败，请重试';
+          button.classList.add('copy-failed');
+        }} finally {{
+          button.removeAttribute('aria-busy');
+          resetTimer = window.setTimeout(function() {{
+            button.textContent = label;
+            button.classList.remove('copied', 'copy-failed');
+          }}, 2000);
+          button._resetTimer = resetTimer;
+        }}
+      }});
     }})();
   </script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>

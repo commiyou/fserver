@@ -32,11 +32,13 @@ A lightweight file server and data viewer for engineers. It provides directory b
 ### Markdown viewer
 
 - Render GitHub-style Markdown with code highlighting and Mermaid diagrams.
+- Copy a Mermaid diagram's source code or a high-resolution PNG image independently. Plain HTTP pages fall back to a rich-text image that can still be pasted into documents, while the existing click-to-zoom viewer remains available.
 - Give Markdown tables a dedicated scroll viewport with a sticky header, horizontal scrolling, draggable column widths, and column-width persistence within the browser session.
 - Generate a table-of-contents sidebar automatically.
 - Resize the sidebar by dragging, or collapse and expand it.
 - Persist sidebar width and collapsed state in browser `localStorage`.
 - Add copy buttons to code blocks.
+- Copy any Markdown table, including its headers and all rows, with the “复制表格” button above it. The clipboard provides an HTML table and tab-separated text for pasting into documents or spreadsheets, with a plain-text fallback.
 - Use the same breadcrumbs as the directory page and provide a button to copy the current Markdown file's absolute path.
 - Download a rendered HTML document that keeps these interactions.
 
