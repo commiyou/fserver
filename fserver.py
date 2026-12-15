@@ -32,6 +32,13 @@ from fastapi.templating import Jinja2Templates
 from pandas import DataFrame, ExcelWriter
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse
 
+from xlsx_viewer import (
+    get_workbook_meta,
+    load_xlsx_workbook,
+    resolve_sheet,
+    slice_sheet_data,
+)
+
 cache = TTLCache(maxsize=30, ttl=3600 * 48)  # 缓存最多10个文件，每个文件缓存48h
 
 # Excel 不允许的控制字符（TAB/LF/CR 除外）
@@ -79,7 +86,9 @@ def _file_open_url(path: Path) -> str:
     suffix = path.suffix.lower()
     if suffix == ".md":
         return _route_url("/md", path)
-    if suffix in {".tsv", ".xlsx"}:
+    if suffix == ".xlsx":
+        return _route_url("/xlsx", path)
+    if suffix == ".tsv":
         return _route_url("/tsv", path)
     if suffix == ".csv":
         return f"{_route_url('/tsv', path)}?delim=%2C"
@@ -298,11 +307,12 @@ def read_file(
     *,
     header: bool = True,
     delim: str = "\t",
+    sheet: str | None = None,
 ) -> DataFrame | None:
     """以file name为key load&cache文件"""
     if not delim:
         raise HTTPException(status_code=400, detail="delim must not be empty")
-    k = (file_path, names_list, header, delim)
+    k = (file_path, names_list, header, delim, sheet)
     if k in cache:
         return cache[k]
     path = Path(file_path)
@@ -312,7 +322,8 @@ def read_file(
     if path.is_file():
         print(path.suffix, file=sys.stderr)
         if path.suffix.lower() == ".xlsx":
-            df = pd.read_excel(path)
+            df = pd.read_excel(path, sheet_name=sheet if sheet else 0)
+            df.columns = [str(x).replace(".", "-") for x in df.columns]
         elif path.suffix in {".json", ".ndjson"}:
             df = pd.read_json(path, dtype=str, lines=True)
         else:
@@ -412,13 +423,14 @@ def _build_tsv_context(  # noqa: PLR0913
     image_cols: str | None,
     hide_cols: str | None,
     delim: str,
+    sheet: str | None = None,
 ) -> dict[str, Any]:
     """Build the shared template context for tabular previews."""
     path = Path(file_path)
     if not path.is_file():
         return {"error": f"File not found: {file_path}"}
 
-    k = (file_path, tuple(names.split(",")) if names else None, header, delim)
+    k = (file_path, tuple(names.split(",")) if names else None, header, delim, sheet)
     print(f"reload {reload}, incache {k in cache}, {file_path}")
     if reload and k in cache:
         del cache[k]
@@ -431,6 +443,7 @@ def _build_tsv_context(  # noqa: PLR0913
         names_list,
         header=header,
         delim=delim,
+        sheet=sheet,
     )
     if df is None:
         return {"error": "File not found or empty."}
@@ -456,6 +469,15 @@ def _build_tsv_context(  # noqa: PLR0913
         extra_params += "&header=false"
     from urllib.parse import quote
     extra_params += f"&delim={quote(delim, safe='')}"
+    if sheet:
+        extra_params += f"&sheet={quote(sheet, safe='')}"
+
+    is_xlsx = path.suffix.lower() == ".xlsx"
+    xlsx_url = ""
+    if is_xlsx:
+        xlsx_url = _route_url("/xlsx", path)
+        if sheet:
+            xlsx_url = f"{xlsx_url}?sheet={quote(sheet, safe='')}"
 
     return {
         "request": request,
@@ -476,11 +498,119 @@ def _build_tsv_context(  # noqa: PLR0913
         "param_names": names or "",
         "param_header": header if header is not None else True,
         "param_delim": delim,
+        "param_sheet": sheet or "",
+        "is_xlsx": is_xlsx,
+        "xlsx_url": xlsx_url,
         "param_json_cols": json_cols or "",
         "param_json_link_cols": json_link_cols or "",
         "param_image_cols": image_cols or "",
         "param_hide_cols": hide_cols or "",
     }
+
+
+@app.get("/xlsx/{file_path:path}", name="xlsx")
+async def read_xlsx(
+    request: Request,
+    file_path: str,
+    sheet: Optional[str] = None,
+    row_start: int = 0,
+    row_limit: int = 500,
+    reload: bool = False,
+):
+    """Show the dedicated spreadsheet viewer for .xlsx workbooks."""
+    path = Path(file_path)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"File not found: {file_path}")
+    if path.suffix.lower() != ".xlsx":
+        raise HTTPException(status_code=400, detail="Only .xlsx files are supported by /xlsx")
+
+    redirect = _canonical_route_redirect(request, "/xlsx", path)
+    if redirect is not None:
+        return redirect
+
+    try:
+        parsed = load_xlsx_workbook(path, reload=reload)
+        meta = get_workbook_meta(parsed)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to read workbook: {exc}") from exc
+
+    active_sheet = sheet or (meta["sheets"][0]["name"] if meta["sheets"] else "")
+    context = {
+        "request": request,
+        "path": _quote_route_path(path),
+        "copy_path": str(path.resolve()),
+        "parent_url": _route_url("/list", path.parent),
+        "download_url": _route_url("/download", path),
+        "tsv_base_url": _route_url("/tsv", path),
+        "name": path.name,
+        "sheets_meta": meta["sheets"],
+        "initial_sheet": active_sheet,
+        "row_start": max(0, row_start),
+        "row_limit": row_limit,
+    }
+    return templates.TemplateResponse(request, "xlsx.html", context)
+
+
+@app.get("/api/xlsx/meta/{file_path:path}")
+async def api_xlsx_meta(
+    file_path: str,
+    reload: bool = False,
+) -> JSONResponse:
+    """Return workbook metadata and sheet list for an .xlsx file."""
+    path = Path(file_path)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"File not found: {file_path}")
+    try:
+        parsed = load_xlsx_workbook(path, reload=reload)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to read workbook: {exc}") from exc
+    return JSONResponse(get_workbook_meta(parsed))
+
+
+@app.get("/api/xlsx/sheet/{file_path:path}")
+async def api_xlsx_sheet(
+    file_path: str,
+    sheet: Optional[str] = None,
+    row_start: int = 0,
+    row_limit: int = 500,
+    reload: bool = False,
+) -> JSONResponse:
+    """Return paginated grid cells, styles, charts, and floating image metadata for one sheet."""
+    path = Path(file_path)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"File not found: {file_path}")
+    try:
+        parsed = load_xlsx_workbook(path, reload=reload)
+        sheet_data = resolve_sheet(parsed, sheet)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to read workbook: {exc}") from exc
+
+    return JSONResponse(
+        slice_sheet_data(sheet_data, row_start=row_start, row_limit=row_limit)
+    )
+
+
+@app.get("/api/xlsx/image/{file_path:path}")
+async def api_xlsx_image(
+    file_path: str,
+    id: str = Query(..., alias="id"),
+) -> Response:
+    """Return an extracted floating or DISPIMG cell image from an .xlsx workbook."""
+    path = Path(file_path)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"File not found: {file_path}")
+    parsed = load_xlsx_workbook(path)
+    image_entry = parsed["images"].get(id)
+    if image_entry is None:
+        raise HTTPException(status_code=404, detail=f"Image not found: {id}")
+    mime, raw = image_entry
+    return Response(
+        content=raw,
+        media_type=mime,
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
 
 
 @app.get("/tsv/{file_path:path}", name="tsv")
@@ -499,8 +629,24 @@ async def read_tsv(  # noqa: PLR0917
     image_cols: Optional[str] = None,
     hide_cols: Optional[str] = None,
     delim: str = "\t",
+    sheet: Optional[str] = None,
+    mode: Optional[str] = None,
 ):
     """Show the primary Tabulator-based tabular page."""
+    path = Path(file_path)
+    if path.suffix.lower() == ".xlsx" and mode != "tsv":
+        from urllib.parse import urlencode
+
+        target = _route_url("/xlsx", path)
+        params: dict[str, str] = {}
+        if sheet:
+            params["sheet"] = sheet
+        if reload:
+            params["reload"] = "true"
+        if params:
+            target = f"{target}?{urlencode(params)}"
+        return RedirectResponse(target, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+
     context = _build_tsv_context(
         request,
         file_path,
@@ -514,6 +660,7 @@ async def read_tsv(  # noqa: PLR0917
         image_cols,
         hide_cols,
         delim,
+        sheet=sheet,
     )
     if "error" in context:
         return context
@@ -1310,12 +1457,8 @@ async def render_md(request: Request, file_path: str) -> Response:
             );
           }}
           var source = new XMLSerializer().serializeToString(clone);
-          var svgUrl = URL.createObjectURL(
-            new Blob([source], {{ type: 'image/svg+xml;charset=utf-8' }})
-          );
           var image = new Image();
           image.onload = function() {{
-            URL.revokeObjectURL(svgUrl);
             try {{
               var context = canvas.getContext('2d');
               context.fillStyle = '#fff';
@@ -1330,10 +1473,11 @@ async def render_md(request: Request, file_path: str) -> Response:
             }}
           }};
           image.onerror = function() {{
-            URL.revokeObjectURL(svgUrl);
             reject(new Error('Could not render the diagram as an image'));
           }};
-          image.src = svgUrl;
+          // Chromium only allows canvas export of SVG foreignObject labels
+          // when the SVG image is loaded from a self-contained data URL.
+          image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(source);
         }});
       }}
 
@@ -1382,15 +1526,16 @@ async def render_md(request: Request, file_path: str) -> Response:
       async function copyImage(button, figure) {{
         var svg = figure.querySelector('.mermaid svg');
         if (!svg) throw new Error('The diagram has not finished rendering');
-        var blob = await svgToPng(svg);
+        var blob = svgToPng(svg);
         if (navigator.clipboard && navigator.clipboard.write && window.ClipboardItem) {{
           try {{
+            // Start the write while the click still grants clipboard access.
             var item = new ClipboardItem({{ [CONTENT_TYPE]: Promise.resolve(blob) }});
             await navigator.clipboard.write([item]);
             return;
           }} catch (_error) {{ /* Fall back to rich HTML for plain HTTP pages. */ }}
         }}
-        await fallbackCopyImage(blob);
+        await fallbackCopyImage(await blob);
       }}
 
       function syncImageButton(figure) {{
@@ -1656,6 +1801,7 @@ async def api_tsv_key(
     names: Optional[str] = None,
     header: Optional[bool] = True,
     delim: str = "\t",
+    sheet: Optional[str] = None,
 ):
     """tsv html get keys of tsv file"""
     path = Path(file_path)
@@ -1663,10 +1809,10 @@ async def api_tsv_key(
         return {"error": f"File not found: {file_path}"}
 
     names_list = tuple(names.split(",")) if names else None
-    if reload and (file_path, names_list, header, delim) in cache:
-        del cache[(file_path, names_list, header, delim)]
+    if reload and (file_path, names_list, header, delim, sheet) in cache:
+        del cache[(file_path, names_list, header, delim, sheet)]
 
-    df = read_file(file_path, names_list, header=header, delim=delim)
+    df = read_file(file_path, names_list, header=header, delim=delim, sheet=sheet)
     assert df is not None
     keys = df[str(key)].dropna().unique().tolist()
 
@@ -1688,6 +1834,7 @@ async def api_tsv(
     json_link_cols: Optional[str] = None,
     json_cols: Optional[str] = None,
     delim: str = "\t",
+    sheet: Optional[str] = None,
 ):
     """return table data as json for datatables ajax call"""
     path = Path(file_path)
@@ -1695,10 +1842,10 @@ async def api_tsv(
         return {"error": f"File not found: {file_path}"}
 
     names_list = tuple(names.split(",")) if names else None
-    if reload and (file_path, names_list, header, delim) in cache:
-        del cache[(file_path, names_list, header, delim)]
+    if reload and (file_path, names_list, header, delim, sheet) in cache:
+        del cache[(file_path, names_list, header, delim, sheet)]
 
-    df = read_file(file_path, names_list, header=header, delim=delim)
+    df = read_file(file_path, names_list, header=header, delim=delim, sheet=sheet)
 
     if df is None:
         return {"error": "File not found."}
@@ -1761,6 +1908,7 @@ async def get_tsv_cell_content(
     names: Optional[str] = None,
     header: Optional[bool] = True,
     delim: str = "\t",
+    sheet: Optional[str] = None,
 ) -> JSONResponse:
     """Retrieve raw content of a specific cell in a TSV file."""
     path = Path(file_path)
@@ -1770,7 +1918,7 @@ async def get_tsv_cell_content(
     names_list = tuple(names.split(",")) if names else None
 
     # Read the file with no json_cols processed to get raw content
-    df = read_file(file_path, names_list, header=header, delim=delim)  # Ensure raw content
+    df = read_file(file_path, names_list, header=header, delim=delim, sheet=sheet)  # Ensure raw content
 
     if df is None:
         raise HTTPException(status_code=404, detail="File not found or empty.")

@@ -1,0 +1,987 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>工作簿 {{ name }}</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+    <style>
+      :root {
+        --border: #d0d7de;
+        --grid-border: #e1e6ec;
+        --header-bg: #f3f5f8;
+        --surface: #ffffff;
+        --bg: #f6f8fa;
+        --text: #1f2328;
+        --muted: #59636e;
+        --accent: #1a56a0;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+        font-size: 13px;
+        color: var(--text);
+        background: var(--surface);
+      }
+
+      body {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      button,
+      input,
+      select {
+        font: inherit;
+      }
+
+      .topbar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 14px;
+        background: var(--bg);
+        border-bottom: 1px solid var(--border);
+        flex: 0 0 auto;
+        flex-wrap: wrap;
+      }
+
+      .heading {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        flex: 1 1 240px;
+      }
+
+      .heading-icon {
+        color: #1f7a3e;
+        font-size: 16px;
+        flex: 0 0 auto;
+      }
+
+      .filename {
+        font-weight: 600;
+        font-size: 15px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .toolbar-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 10px;
+        border: 1px solid var(--border);
+        border-radius: 5px;
+        background: #fff;
+        color: var(--text);
+        text-decoration: none;
+        cursor: pointer;
+        font-size: 12px;
+        line-height: 1.4;
+        white-space: nowrap;
+      }
+
+      .btn:hover {
+        background: #eef2f6;
+      }
+
+      .btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .btn.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
+
+      .btn.primary:hover {
+        background: #154685;
+      }
+
+      .control {
+        padding: 4px 8px;
+        border: 1px solid var(--border);
+        border-radius: 5px;
+        background: #fff;
+        font-size: 12px;
+        color: var(--text);
+      }
+
+      .search-input {
+        width: 190px;
+      }
+
+      .search-count {
+        font-size: 12px;
+        color: var(--muted);
+        min-width: 56px;
+      }
+
+      .formulabar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 14px;
+        border-bottom: 1px solid var(--border);
+        background: #fff;
+        flex: 0 0 auto;
+        font-size: 12px;
+      }
+
+      .cell-ref {
+        min-width: 58px;
+        text-align: center;
+        font-weight: 600;
+        color: var(--accent);
+        background: #f0f4f9;
+        border: 1px solid #d4dfee;
+        border-radius: 4px;
+        padding: 2px 6px;
+      }
+
+      .cell-val {
+        flex: 1;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: var(--text);
+      }
+
+      .workspace {
+        flex: 1;
+        overflow: auto;
+        position: relative;
+        background: #fff;
+      }
+
+      .sheet-stage {
+        position: relative;
+        display: inline-block;
+        min-width: 100%;
+      }
+
+      table.sheet-grid {
+        border-collapse: separate;
+        border-spacing: 0;
+        table-layout: fixed;
+      }
+
+      table.sheet-grid th,
+      table.sheet-grid td {
+        border-right: 1px solid var(--grid-border);
+        border-bottom: 1px solid var(--grid-border);
+        padding: 4px 7px;
+        vertical-align: middle;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        line-height: 1.4;
+      }
+
+      table.sheet-grid th.col-hdr {
+        position: sticky;
+        top: 0;
+        z-index: 20;
+        background: var(--header-bg);
+        color: var(--muted);
+        font-weight: 600;
+        text-align: center;
+        border-bottom: 1px solid var(--border);
+        height: 26px;
+        user-select: none;
+      }
+
+      .col-resizer {
+        position: absolute;
+        top: 0;
+        right: 0;
+        width: 6px;
+        height: 100%;
+        cursor: col-resize;
+      }
+
+      .col-resizer:hover {
+        background: rgba(26, 86, 160, 0.28);
+      }
+
+      table.sheet-grid th.row-hdr {
+        position: sticky;
+        left: 0;
+        z-index: 15;
+        background: var(--header-bg);
+        color: var(--muted);
+        font-weight: 500;
+        text-align: center;
+        border-right: 1px solid var(--border);
+        width: 48px;
+        min-width: 48px;
+        user-select: none;
+      }
+
+      table.sheet-grid th.corner {
+        position: sticky;
+        top: 0;
+        left: 0;
+        z-index: 30;
+        background: #e9edf2;
+        border-right: 1px solid var(--border);
+        border-bottom: 1px solid var(--border);
+        width: 48px;
+        min-width: 48px;
+      }
+
+      table.sheet-grid td.wrap {
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+
+      table.sheet-grid td.selected {
+        outline: 2px solid var(--accent);
+        outline-offset: -2px;
+      }
+
+      table.sheet-grid td.match {
+        background: #fff3b0 !important;
+      }
+
+      table.sheet-grid td.match-active {
+        background: #ffda6a !important;
+        outline: 2px solid #b54708;
+        outline-offset: -2px;
+      }
+
+      table.sheet-grid td a {
+        color: #0969da;
+        text-decoration: underline;
+      }
+
+      table.sheet-grid td img.cell-img {
+        max-height: 76px;
+        max-width: 150px;
+        cursor: zoom-in;
+        border-radius: 3px;
+        display: block;
+      }
+
+      .floating-layer {
+        position: absolute;
+        top: 0;
+        left: 0;
+        pointer-events: none;
+        z-index: 18;
+      }
+
+      .floating-img {
+        position: absolute;
+        pointer-events: auto;
+        cursor: zoom-in;
+        border: 1px solid rgba(0, 0, 0, 0.14);
+        border-radius: 4px;
+        background: #fff;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+        object-fit: contain;
+        transition: opacity 0.15s ease;
+      }
+
+      .floating-layer.dim .floating-img {
+        opacity: 0.35;
+      }
+
+      .floating-layer.dim .floating-img:hover {
+        opacity: 1;
+      }
+
+      .floating-layer.hidden {
+        display: none;
+      }
+
+      .charts-section {
+        padding: 18px 20px 32px;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+        gap: 18px;
+        background: #f8fafc;
+        border-top: 2px solid var(--border);
+      }
+
+      .chart-card {
+        background: #fff;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 14px 16px;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04);
+      }
+
+      .chart-card h4 {
+        margin: 0 0 10px;
+        font-size: 14px;
+        color: var(--text);
+      }
+
+      .chart-wrap {
+        position: relative;
+        height: 320px;
+      }
+
+      .empty-state {
+        padding: 36px 20px;
+        text-align: center;
+        color: var(--muted);
+      }
+
+      .sheetbar {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 6px 12px;
+        background: var(--header-bg);
+        border-top: 1px solid var(--border);
+        flex: 0 0 auto;
+        overflow-x: auto;
+      }
+
+      .sheet-tabs {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        overflow-x: auto;
+      }
+
+      .sheet-tab {
+        padding: 5px 12px;
+        border: 1px solid transparent;
+        border-radius: 5px;
+        background: transparent;
+        cursor: pointer;
+        font-size: 12px;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+
+      .sheet-tab:hover {
+        background: #e5eaf0;
+        color: var(--text);
+      }
+
+      .sheet-tab.active {
+        background: #fff;
+        color: var(--accent);
+        font-weight: 600;
+        border-color: var(--border);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+      }
+
+      .sheet-tab.hidden-sheet {
+        font-style: italic;
+        opacity: 0.72;
+      }
+
+      .pager {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--muted);
+        font-size: 12px;
+        white-space: nowrap;
+        padding-left: 12px;
+      }
+
+      .lightbox {
+        display: none;
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.8);
+        z-index: 999;
+        align-items: center;
+        justify-content: center;
+        cursor: zoom-out;
+      }
+
+      .lightbox img {
+        max-width: 92vw;
+        max-height: 92vh;
+        border-radius: 6px;
+        box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+        background: #fff;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="heading">
+        <span class="heading-icon">⊞</span>
+        <span class="filename" title="{{ name }}">{{ name }}</span>
+      </div>
+      <div class="toolbar-actions">
+        <input class="control search-input" id="search" type="search" placeholder="当前页搜索（Enter 下一处）…">
+        <span class="search-count" id="search-count"></span>
+        <select class="control" id="row-limit" title="每页显示行数">
+          <option value="500">500 行/页</option>
+          <option value="1000">1,000 行/页</option>
+          <option value="5000">5,000 行/页</option>
+          <option value="-1">全部行</option>
+        </select>
+        <select class="control" id="float-mode" style="display:none;" title="浮动图片显示方式">
+          <option value="show">浮动图: 显示</option>
+          <option value="dim">浮动图: 半透明</option>
+          <option value="hidden">浮动图: 隐藏</option>
+        </select>
+        <a class="btn" href="{{ parent_url }}" title="打开所在文件夹">📁 文件夹</a>
+        <button class="btn" type="button" id="copy-path-btn" data-copy-path="{{ copy_path }}" title="{{ copy_path }}">⧉ 复制路径</button>
+        <a class="btn" id="tsv-view-link" href="{{ tsv_base_url }}" title="切换到 Tabulator 数据分析视图">▦ /tsv 视图</a>
+        <button class="btn" type="button" id="reload-btn" title="从磁盘重新读取工作簿">↻</button>
+        <a class="btn primary" href="{{ download_url }}" title="下载原文件">⇩ 下载</a>
+      </div>
+    </header>
+
+    <div class="formulabar">
+      <span class="cell-ref" id="cell-ref">-</span>
+      <span class="cell-val" id="cell-val">点击任意单元格查看完整内容；拖动列标右边缘可调列宽</span>
+      <button class="btn" type="button" id="copy-cell-btn">复制</button>
+    </div>
+
+    <main class="workspace" id="workspace">
+      <div class="sheet-stage" id="sheet-stage">
+        <div id="grid-container"><div class="empty-state">正在加载工作表…</div></div>
+        <div id="floating-layer" class="floating-layer"></div>
+      </div>
+      <div id="charts-container" class="charts-section" style="display:none;"></div>
+    </main>
+
+    <footer class="sheetbar">
+      <div class="sheet-tabs" id="sheet-tabs"></div>
+      <div class="pager">
+        <span id="sheet-status"></span>
+        <button class="btn" type="button" id="prev-page" disabled>上一页</button>
+        <button class="btn" type="button" id="next-page" disabled>下一页</button>
+      </div>
+    </footer>
+
+    <div class="lightbox" id="lightbox" onclick="this.style.display='none'">
+      <img id="lightbox-img" src="" alt="">
+    </div>
+
+    <script>
+    (function() {
+      "use strict";
+
+      var encodedPath = {{ path | tojson }};
+      var tsvBaseUrl = {{ tsv_base_url | tojson }};
+      var sheetsMeta = {{ sheets_meta | tojson }};
+      var currentSheet = {{ initial_sheet | tojson }};
+      var rowStart = {{ row_start }};
+      var rowLimit = {{ row_limit }};
+
+      var activeCharts = [];
+      var selectedTd = null;
+      var matchedTds = [];
+      var matchIndex = -1;
+      var currentSheetPayload = null;
+
+      var limitSelect = document.getElementById("row-limit");
+      if (Array.from(limitSelect.options).some(function(o) { return o.value === String(rowLimit); })) {
+        limitSelect.value = String(rowLimit);
+      }
+
+      function colLetter(idx) {
+        var s = "";
+        var n = idx + 1;
+        while (n > 0) {
+          var rem = (n - 1) % 26;
+          s = String.fromCharCode(65 + rem) + s;
+          n = Math.floor((n - 1) / 26);
+        }
+        return s;
+      }
+
+      function imageUrl(imgId) {
+        return "/api/xlsx/image/" + encodedPath + "?id=" + encodeURIComponent(imgId);
+      }
+
+      function syncUrlAndLinks() {
+        var params = new URLSearchParams();
+        if (currentSheet) params.set("sheet", currentSheet);
+        if (rowStart > 0) params.set("row_start", String(rowStart));
+        if (rowLimit !== 500) params.set("row_limit", String(rowLimit));
+        var qs = params.toString();
+        var nextUrl = window.location.pathname + (qs ? "?" + qs : "");
+        window.history.replaceState(null, "", nextUrl);
+
+        var tsvLink = document.getElementById("tsv-view-link");
+        tsvLink.href = currentSheet
+          ? tsvBaseUrl + "?mode=tsv&sheet=" + encodeURIComponent(currentSheet)
+          : tsvBaseUrl + "?mode=tsv";
+      }
+
+      function renderTabs() {
+        var container = document.getElementById("sheet-tabs");
+        container.innerHTML = "";
+        sheetsMeta.forEach(function(m) {
+          var btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sheet-tab"
+            + (m.name === currentSheet ? " active" : "")
+            + (m.hidden ? " hidden-sheet" : "");
+          var label = m.name;
+          if (m.chartCount) label += " 📊" + m.chartCount;
+          if (m.imageCount) label += " 🖼" + m.imageCount;
+          if (m.hidden) label += " (隐藏)";
+          btn.textContent = label;
+          btn.onclick = function() {
+            if (currentSheet === m.name && rowStart === 0) return;
+            currentSheet = m.name;
+            rowStart = 0;
+            loadSheet(false);
+          };
+          container.appendChild(btn);
+        });
+      }
+
+      function openLightbox(src) {
+        document.getElementById("lightbox-img").src = src;
+        document.getElementById("lightbox").style.display = "flex";
+      }
+
+      function renderCharts(charts) {
+        activeCharts.forEach(function(c) { c.destroy(); });
+        activeCharts = [];
+        var box = document.getElementById("charts-container");
+        box.innerHTML = "";
+        if (!charts || !charts.length || typeof Chart === "undefined") {
+          box.style.display = "none";
+          return;
+        }
+        box.style.display = "grid";
+        var palette = ["#4472C4", "#ED7D31", "#A5A5A5", "#FFC000", "#5B9BD5", "#70AD47", "#7F6084"];
+        charts.forEach(function(ch) {
+          var card = document.createElement("div");
+          card.className = "chart-card";
+          var h4 = document.createElement("h4");
+          h4.textContent = "📊 " + ch.title;
+          var wrap = document.createElement("div");
+          wrap.className = "chart-wrap";
+          var canvas = document.createElement("canvas");
+          wrap.appendChild(canvas);
+          card.appendChild(h4);
+          card.appendChild(wrap);
+          box.appendChild(card);
+
+          var isPie = ch.type === "pie";
+          var datasets = ch.series.map(function(s, i) {
+            var values = ch.isPercent
+              ? s.values.map(function(v) { return +(v * 100).toFixed(1); })
+              : s.values;
+            return {
+              label: s.name,
+              data: values,
+              backgroundColor: isPie ? palette : palette[i % palette.length],
+              borderColor: palette[i % palette.length],
+              borderRadius: ch.type === "bar" ? 3 : 0,
+              tension: 0.25
+            };
+          });
+
+          var options = {
+            responsive: true,
+            maintainAspectRatio: false,
+            indexAxis: ch.horizontal ? "y" : "x",
+            plugins: {
+              legend: { position: "bottom" },
+              tooltip: {
+                callbacks: {
+                  label: function(ctx) {
+                    var v = ch.horizontal ? ctx.parsed.x : (isPie ? ctx.parsed : ctx.parsed.y);
+                    return ctx.dataset.label + ": " + v + (ch.isPercent ? "%" : "");
+                  }
+                }
+              }
+            }
+          };
+
+          if (!isPie) {
+            var valueAxis = ch.horizontal ? "x" : "y";
+            options.scales = {};
+            options.scales[valueAxis] = {
+              beginAtZero: true,
+              max: ch.isPercent ? 105 : undefined,
+              ticks: {
+                callback: function(v) { return ch.isPercent ? v + "%" : v; }
+              }
+            };
+          }
+
+          activeCharts.push(new Chart(canvas.getContext("2d"), {
+            type: ch.type || "bar",
+            data: { labels: ch.categories, datasets: datasets },
+            options: options
+          }));
+        });
+      }
+
+      function renderFloatingImages(sh, table) {
+        var layer = document.getElementById("floating-layer");
+        var modeSelect = document.getElementById("float-mode");
+        layer.innerHTML = "";
+        var imgs = sh.floatingImages || [];
+        if (!imgs.length) {
+          modeSelect.style.display = "none";
+          return;
+        }
+        modeSelect.style.display = "inline-block";
+
+        var tbody = table.querySelector("tbody");
+        var trs = tbody ? tbody.querySelectorAll("tr") : [];
+        var ths = table.querySelectorAll("thead th");
+
+        imgs.forEach(function(item) {
+          var localRow = item.row - sh.rowStart;
+          var tr = trs[localRow];
+          var th = ths[item.col + 1];
+          if (!tr || !th) return;
+
+          var top = tr.offsetTop + (item.rowOff || 0);
+          var left = th.offsetLeft + (item.colOff || 0);
+          var img = document.createElement("img");
+          img.className = "floating-img";
+          img.src = imageUrl(item.id);
+          img.alt = "浮动图片";
+          img.loading = "lazy";
+          img.style.top = top + "px";
+          img.style.left = left + "px";
+          img.style.width = item.width + "px";
+          img.style.height = item.height + "px";
+          img.onclick = function() { openLightbox(img.src); };
+          layer.appendChild(img);
+        });
+      }
+
+      function attachColumnResizer(th, colEl) {
+        var handle = document.createElement("span");
+        handle.className = "col-resizer";
+        handle.onmousedown = function(e) {
+          e.preventDefault();
+          var startX = e.clientX;
+          var startWidth = parseInt(colEl.style.width, 10) || th.offsetWidth;
+          function onMove(ev) {
+            var next = Math.max(48, Math.min(720, startWidth + (ev.clientX - startX)));
+            colEl.style.width = next + "px";
+          }
+          function onUp() {
+            document.removeEventListener("mousemove", onMove);
+            document.removeEventListener("mouseup", onUp);
+          }
+          document.addEventListener("mousemove", onMove);
+          document.addEventListener("mouseup", onUp);
+        };
+        th.appendChild(handle);
+      }
+
+      function renderSheetPayload(sh) {
+        currentSheetPayload = sh;
+        renderTabs();
+        syncUrlAndLinks();
+
+        var container = document.getElementById("grid-container");
+        selectedTd = null;
+        document.getElementById("cell-ref").textContent = "-";
+        document.getElementById("cell-val").textContent = "点击任意单元格查看完整内容；拖动列标右边缘可调列宽";
+
+        if (!sh.rows || !sh.rows.length || !sh.maxCol) {
+          container.innerHTML = '<div class="empty-state">该工作表为空</div>';
+          document.getElementById("floating-layer").innerHTML = "";
+          document.getElementById("float-mode").style.display = "none";
+          renderCharts(sh.charts);
+          updatePager(sh);
+          return;
+        }
+
+        var table = document.createElement("table");
+        table.className = "sheet-grid";
+
+        var cg = document.createElement("colgroup");
+        var col0 = document.createElement("col");
+        col0.style.width = "48px";
+        cg.appendChild(col0);
+        var colEls = [];
+        for (var c = 0; c < sh.maxCol; c++) {
+          var col = document.createElement("col");
+          col.style.width = (sh.colWidths[String(c)] || 110) + "px";
+          cg.appendChild(col);
+          colEls.push(col);
+        }
+        table.appendChild(cg);
+
+        var thead = document.createElement("thead");
+        var htr = document.createElement("tr");
+        var corner = document.createElement("th");
+        corner.className = "corner";
+        htr.appendChild(corner);
+        for (var c2 = 0; c2 < sh.maxCol; c2++) {
+          var th = document.createElement("th");
+          th.className = "col-hdr";
+          th.textContent = colLetter(c2);
+          attachColumnResizer(th, colEls[c2]);
+          htr.appendChild(th);
+        }
+        thead.appendChild(htr);
+        table.appendChild(thead);
+
+        var tbody = document.createElement("tbody");
+        var freezeRow = sh.freezeRow || 0;
+        var accTop = 26;
+        var freezeTops = {};
+        for (var fr = 0; fr < freezeRow; fr++) {
+          freezeTops[fr] = accTop;
+          accTop += (sh.rowHeights[String(fr)] || 28);
+        }
+
+        sh.rows.forEach(function(row, localRowIdx) {
+          var absRow = sh.rowStart + localRowIdx;
+          var tr = document.createElement("tr");
+          if (sh.rowHeights[String(absRow)]) {
+            tr.style.height = sh.rowHeights[String(absRow)] + "px";
+          }
+
+          var rth = document.createElement("th");
+          rth.className = "row-hdr";
+          rth.textContent = String(absRow + 1);
+          if (absRow < freezeRow) {
+            rth.style.top = freezeTops[absRow] + "px";
+            rth.style.zIndex = 25;
+          }
+          tr.appendChild(rth);
+
+          row.forEach(function(cell, cIdx) {
+            if (cell === null) return;
+            var td = document.createElement("td");
+            td.dataset.ref = colLetter(cIdx) + (absRow + 1);
+            td.dataset.val = cell.v || "";
+            if (cell.rs) td.rowSpan = cell.rs;
+            if (cell.cs) td.colSpan = cell.cs;
+            if (cell.bg) td.style.backgroundColor = cell.bg;
+            if (cell.fg) td.style.color = cell.fg;
+            if (cell.b) td.style.fontWeight = "600";
+            if (cell.i) td.style.fontStyle = "italic";
+            if (cell.fs) td.style.fontSize = Math.min(20, Math.max(11, cell.fs)) + "px";
+            if (cell.ha) td.style.textAlign = cell.ha;
+            if (cell.va) td.style.verticalAlign = cell.va === "center" ? "middle" : cell.va;
+            if (cell.w) td.classList.add("wrap");
+
+            if (absRow < freezeRow && !cell.rs) {
+              td.style.position = "sticky";
+              td.style.top = freezeTops[absRow] + "px";
+              td.style.zIndex = 10;
+              if (!cell.bg) td.style.backgroundColor = "#fff";
+            }
+
+            if (cell.img) {
+              var img = document.createElement("img");
+              img.className = "cell-img";
+              img.src = imageUrl(cell.img);
+              img.alt = "单元格图片";
+              img.loading = "lazy";
+              img.onclick = function(ev) {
+                ev.stopPropagation();
+                openLightbox(img.src);
+              };
+              td.appendChild(img);
+            } else if (cell.hl) {
+              var a = document.createElement("a");
+              a.href = cell.hl;
+              a.target = "_blank";
+              a.rel = "noopener";
+              a.textContent = cell.v || cell.hl;
+              td.appendChild(a);
+            } else {
+              td.textContent = cell.v || "";
+            }
+
+            td.onclick = function() {
+              if (selectedTd) selectedTd.classList.remove("selected");
+              selectedTd = td;
+              td.classList.add("selected");
+              document.getElementById("cell-ref").textContent = td.dataset.ref;
+              document.getElementById("cell-val").textContent = cell.hl
+                ? (cell.v ? cell.v + " (" + cell.hl + ")" : cell.hl)
+                : (cell.v || "");
+            };
+            tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
+        });
+
+        table.appendChild(tbody);
+        container.innerHTML = "";
+        container.appendChild(table);
+        document.getElementById("workspace").scrollTop = 0;
+        document.getElementById("workspace").scrollLeft = 0;
+
+        renderFloatingImages(sh, table);
+        renderCharts(sh.charts);
+        updatePager(sh);
+        applySearch(false);
+      }
+
+      function updatePager(sh) {
+        var status = document.getElementById("sheet-status");
+        var prevBtn = document.getElementById("prev-page");
+        var nextBtn = document.getElementById("next-page");
+        var shownFrom = sh.maxRow ? (sh.rowStart + 1) : 0;
+        var shownTo = sh.rowEnd;
+        var text = "第 " + shownFrom + "-" + shownTo + " 行 / 共 " + sh.maxRow + " 行 × " + sh.maxCol + " 列";
+        if (sh.charts && sh.charts.length) text += " · " + sh.charts.length + " 张图表";
+        if (sh.allFloatingCount) text += " · " + sh.allFloatingCount + " 张浮动图";
+        status.textContent = text;
+        prevBtn.disabled = sh.rowStart <= 0;
+        nextBtn.disabled = sh.rowLimit <= 0 || sh.rowEnd >= sh.maxRow;
+      }
+
+      function applySearch(advance) {
+        var kw = document.getElementById("search").value.trim().toLowerCase();
+        var tds = document.querySelectorAll("#grid-container td");
+        if (!advance) {
+          matchedTds = [];
+          matchIndex = -1;
+          tds.forEach(function(td) {
+            td.classList.remove("match", "match-active");
+            if (kw && (td.dataset.val || "").toLowerCase().indexOf(kw) !== -1) {
+              td.classList.add("match");
+              matchedTds.push(td);
+            }
+          });
+        }
+        if (!kw || !matchedTds.length) {
+          document.getElementById("search-count").textContent = kw ? "0 处" : "";
+          return;
+        }
+        if (matchIndex >= 0 && matchedTds[matchIndex]) {
+          matchedTds[matchIndex].classList.remove("match-active");
+        }
+        matchIndex = advance ? (matchIndex + 1) % matchedTds.length : 0;
+        var target = matchedTds[matchIndex];
+        target.classList.add("match-active");
+        target.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
+        document.getElementById("search-count").textContent = (matchIndex + 1) + "/" + matchedTds.length;
+      }
+
+      async function loadSheet(forceReload) {
+        var params = new URLSearchParams();
+        if (currentSheet) params.set("sheet", currentSheet);
+        params.set("row_start", String(rowStart));
+        params.set("row_limit", String(rowLimit));
+        if (forceReload) params.set("reload", "true");
+
+        try {
+          if (forceReload) {
+            var metaRes = await fetch("/api/xlsx/meta/" + encodedPath + "?reload=true");
+            if (metaRes.ok) {
+              var metaData = await metaRes.json();
+              sheetsMeta = metaData.sheets || [];
+            }
+          }
+          var res = await fetch("/api/xlsx/sheet/" + encodedPath + "?" + params.toString());
+          if (!res.ok) {
+            throw new Error("HTTP " + res.status);
+          }
+          var data = await res.json();
+          currentSheet = data.name;
+          renderSheetPayload(data);
+        } catch (err) {
+          document.getElementById("grid-container").innerHTML =
+            '<div class="empty-state">加载失败：' + String(err) + "</div>";
+        }
+      }
+
+      document.getElementById("search").addEventListener("input", function() {
+        applySearch(false);
+      });
+      document.getElementById("search").addEventListener("keydown", function(e) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          applySearch(true);
+        }
+      });
+
+      limitSelect.addEventListener("change", function() {
+        rowLimit = parseInt(limitSelect.value, 10);
+        rowStart = 0;
+        loadSheet(false);
+      });
+
+      document.getElementById("float-mode").addEventListener("change", function(e) {
+        var layer = document.getElementById("floating-layer");
+        layer.classList.remove("dim", "hidden");
+        if (e.target.value === "dim") layer.classList.add("dim");
+        if (e.target.value === "hidden") layer.classList.add("hidden");
+      });
+
+      document.getElementById("prev-page").addEventListener("click", function() {
+        if (!currentSheetPayload || rowLimit <= 0) return;
+        rowStart = Math.max(0, rowStart - rowLimit);
+        loadSheet(false);
+      });
+
+      document.getElementById("next-page").addEventListener("click", function() {
+        if (!currentSheetPayload || rowLimit <= 0) return;
+        if (rowStart + rowLimit < currentSheetPayload.maxRow) {
+          rowStart = rowStart + rowLimit;
+          loadSheet(false);
+        }
+      });
+
+      document.getElementById("reload-btn").addEventListener("click", function() {
+        loadSheet(true);
+      });
+
+      document.getElementById("copy-path-btn").addEventListener("click", function(e) {
+        var btn = e.currentTarget;
+        var text = btn.getAttribute("data-copy-path") || "";
+        if (navigator.clipboard) {
+          navigator.clipboard.writeText(text).then(function() {
+            var old = btn.textContent;
+            btn.textContent = "✓ 已复制";
+            setTimeout(function() { btn.textContent = old; }, 1200);
+          });
+        }
+      });
+
+      document.getElementById("copy-cell-btn").addEventListener("click", function() {
+        var txt = document.getElementById("cell-val").textContent || "";
+        if (navigator.clipboard) navigator.clipboard.writeText(txt);
+      });
+
+      document.addEventListener("keydown", function(e) {
+        if (e.key === "Escape") {
+          document.getElementById("lightbox").style.display = "none";
+        }
+      });
+
+      loadSheet(false);
+    })();
+    </script>
+  </body>
+</html>

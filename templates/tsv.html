@@ -391,6 +391,11 @@
           <button class="button" type="button" id="column-picker-button" title="选择显示列">
             <span>☷</span><span class="button-label">列显示</span>
           </button>
+          {% if is_xlsx and xlsx_url %}
+          <a class="button" href="{{ xlsx_url }}" title="切换到电子表格视图（支持多 Sheet、图表与图片）">
+            <span>⊞</span><span class="button-label">电子表格视图</span>
+          </a>
+          {% endif %}
           <a class="button primary" href="/excel/{{path}}?{{ request.url.query }}" target="_blank" title="导出 Excel">
             <span>⇩</span><span class="button-label">导出 Excel</span>
           </a>

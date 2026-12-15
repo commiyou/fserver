@@ -130,7 +130,7 @@ class ListApiTests(unittest.TestCase):
             "/download/tests/fixtures/plain.txt",
         )
 
-    def test_xlsx_urls_open_the_table_viewer(self):
+    def test_xlsx_urls_open_the_xlsx_viewer(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             workbook_path = Path(temp_dir) / "sample.xlsx"
             pd.DataFrame({"name": ["example"], "count": [1]}).to_excel(
@@ -144,7 +144,7 @@ class ListApiTests(unittest.TestCase):
             }
             sample = files["sample.xlsx"]
 
-            self.assertTrue(sample["url"].startswith("/tsv/"))
+            self.assertTrue(sample["url"].startswith("/xlsx/"))
             self.assertEqual(sample["url"], sample["preview_url"])
             self.assertTrue(sample["download_url"].startswith("/download/"))
 
@@ -165,15 +165,15 @@ class ListApiTests(unittest.TestCase):
             response = asyncio.run(fserver.list_files(request, workbook_path))
 
             self.assertEqual(response.status_code, 307)
-            table_route = response.headers["location"]
-            self.assertTrue(table_route.startswith("/tsv/"))
+            xlsx_route = response.headers["location"]
+            self.assertTrue(xlsx_route.startswith("/xlsx/"))
 
-            table_request = Request(
+            xlsx_request = Request(
                 {
                     "type": "http",
                     "method": "GET",
-                    "path": table_route,
-                    "raw_path": table_route.encode(),
+                    "path": xlsx_route,
+                    "raw_path": xlsx_route.encode(),
                     "headers": [],
                     "query_string": b"",
                     "scheme": "http",
@@ -181,11 +181,11 @@ class ListApiTests(unittest.TestCase):
                     "client": ("testclient", 1),
                 }
             )
-            table_response = asyncio.run(
-                fserver.read_tsv(table_request, str(workbook_path))
+            xlsx_response = asyncio.run(
+                fserver.read_xlsx(xlsx_request, str(workbook_path))
             )
 
-            self.assertEqual(table_response.template.name, "tsv.html")
+            self.assertEqual(xlsx_response.template.name, "xlsx.html")
 
 
 if __name__ == "__main__":

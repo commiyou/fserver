@@ -63,6 +63,13 @@ def build_links(path: Path, base_url: str) -> list[tuple[str, str]]:
                 ("html", _url(base_url, "md", path, "?download=1")),
             ],
         )
+    elif suffix == ".xlsx":
+        links.extend(
+            [
+                ("xlsx", _url(base_url, "xlsx", path)),
+                ("table", _url(base_url, "tsv", path, "?mode=tsv&reload=1")),
+            ],
+        )
     elif suffix in TABLE_EXTENSIONS:
         links.extend(
             [

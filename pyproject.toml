@@ -27,7 +27,7 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-py-modules = ["fserver", "fp"]
+py-modules = ["fserver", "fp", "xlsx_viewer"]
 
 [[tool.uv.index]]
 # Required URL for the index.
