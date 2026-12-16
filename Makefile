@@ -1,7 +1,7 @@
 SHELL := /bin/sh
 
 HOST ?= 0.0.0.0
-PORT ?= 8000
+PORT ?=
 ARGS ?= .
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
@@ -13,8 +13,8 @@ help:
 		'Available targets:' \
 		'  make install                 Install dependencies and fp in ~/.local/bin' \
 		'  make sync                    Alias for make install' \
-		'  make run                     Start uvicorn with reload (default port 8000)' \
-		'  make serve                   Start fserver.py (default port 8113)' \
+		'  make run                     Start fserver with reload (auto port from 8113 or PORT=...)' \
+		'  make serve                   Start fserver without reload (auto port from 8113 or PORT=...)' \
 		'  make fp ARGS="README.md"     Print fserver URLs' \
 		'  make build                   Build a wheel package'
 
@@ -27,10 +27,10 @@ install:
 sync: install
 
 run:
-	uv run uvicorn fserver:app --host $(HOST) --port $(PORT) --reload
+	uv run python fserver.py --host $(HOST) $(if $(PORT),--port $(PORT),) --reload
 
 serve:
-	uv run python fserver.py
+	uv run python fserver.py --host $(HOST) $(if $(PORT),--port $(PORT),) --no-reload
 
 fp:
 	uv run fp $(ARGS)

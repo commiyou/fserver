@@ -14,6 +14,76 @@ from pathlib import Path
 from urllib.parse import quote
 
 TABLE_EXTENSIONS = {".csv", ".json", ".ndjson", ".tsv", ".xls", ".xlsx"}
+DEFAULT_PORT = 8113
+
+
+def runtime_state_path() -> Path:
+    """Return the user-level runtime state file written by fserver."""
+    state_home = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    return Path(state_home) / "fserver" / "runtime"
+
+
+def _is_pid_alive(pid: int) -> bool:
+    """Return True if a process with the given PID exists."""
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def read_runtime_port(state_path: Path | None = None) -> int | None:
+    """Read the listening port from the runtime file when its PID is alive."""
+    target = state_path or runtime_state_path()
+    try:
+        content = target.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+    port: int | None = None
+    pid: int | None = None
+    for line in content.splitlines():
+        key, _, val = line.partition("=")
+        key = key.strip()
+        val = val.strip()
+        if key == "port":
+            try:
+                candidate = int(val)
+            except ValueError:
+                return None
+            if 1 <= candidate <= 65535:
+                port = candidate
+        elif key == "pid":
+            try:
+                pid = int(val)
+            except ValueError:
+                return None
+
+    if port is not None and pid is not None and _is_pid_alive(pid):
+        return port
+    return None
+
+
+def default_port() -> int:
+    """Resolve default port from FSERVER_PORT, live runtime state, or 8113."""
+    env_raw = os.environ.get("FSERVER_PORT")
+    if env_raw:
+        try:
+            env_port = int(env_raw.strip())
+            if 1 <= env_port <= 65535:
+                return env_port
+        except ValueError:
+            pass
+    runtime_port = read_runtime_port()
+    if runtime_port is not None:
+        return runtime_port
+    return DEFAULT_PORT
 
 
 def default_host() -> str:
@@ -202,7 +272,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("paths", nargs="*", metavar="PATH", help="file or directory (defaults to the current directory)")
     parser.add_argument("--host", default=default_host(), help="server hostname or IP (default: local hostname)")
-    parser.add_argument("--port", type=int, default=8113, help="server port (default: 8113)")
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=default_port(),
+        help="server port (default: FSERVER_PORT, running fserver, or 8113)",
+    )
     parser.add_argument("--scheme", choices=("http", "https"), default="http", help="URL scheme (default: http)")
     parser.add_argument("--format", choices=("text", "json"), default="text", dest="output_format")
     parser.add_argument(

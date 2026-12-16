@@ -1,13 +1,17 @@
+import argparse
+import codecs
 import datetime
 import html as html_mod
 import json
 import os
 import re
 import shutil
+import socket
 import sqlite3
 import sys
 import tempfile
 import uuid
+from contextlib import asynccontextmanager, suppress
 from io import BytesIO
 from pathlib import Path
 from typing import Annotated, Any, Optional
@@ -58,7 +62,158 @@ def _clean_for_excel(df: DataFrame) -> DataFrame:
     return df.map(_clean)
 
 
-app = FastAPI()
+DEFAULT_PORT = 8113
+DEFAULT_PORT_SCAN_END = 8132
+
+
+def runtime_state_path() -> Path:
+    """Return the user-level state file path recording the active fserver port and PID."""
+    state_home = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    return Path(state_home) / "fserver" / "runtime"
+
+
+def _parse_valid_port(raw: str | None) -> int | None:
+    """Parse a TCP port string in 1..65535, returning None if invalid."""
+    if not raw:
+        return None
+    try:
+        port = int(raw.strip())
+    except ValueError:
+        return None
+    return port if 1 <= port <= 65535 else None
+
+
+def _parse_port_from_argv(argv: list[str]) -> int | None:
+    """Extract --port/-p value from an argument list."""
+    for index, arg in enumerate(argv):
+        if arg in ("--port", "-p") and index + 1 < len(argv):
+            return _parse_valid_port(argv[index + 1])
+        for prefix in ("--port=", "-p="):
+            if arg.startswith(prefix):
+                return _parse_valid_port(arg[len(prefix) :])
+    return None
+
+
+def _detect_active_port() -> int:
+    """Detect the listening port from env, argv, parent cmdline (for reloader), or default."""
+    env_port = _parse_valid_port(os.environ.get("FSERVER_PORT"))
+    if env_port is not None:
+        return env_port
+
+    argv_port = _parse_port_from_argv(sys.argv)
+    if argv_port is not None:
+        return argv_port
+
+    proc_cmdline = Path(f"/proc/{os.getppid()}/cmdline")
+    if proc_cmdline.is_file():
+        with suppress(OSError):
+            parent_args = [part for part in proc_cmdline.read_bytes().decode("utf-8", errors="ignore").split("\0") if part]
+            parent_port = _parse_port_from_argv(parent_args)
+            if parent_port is not None:
+                return parent_port
+
+    return DEFAULT_PORT
+
+
+def _write_runtime_state(port: int, pid: int | None = None) -> Path:
+    """Atomically write the active port and PID to the runtime state file."""
+    target = runtime_state_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    active_pid = pid if pid is not None else os.getpid()
+    fd, tmp_name = tempfile.mkstemp(prefix=".runtime.", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(f"port={port}\npid={active_pid}\n")
+        os.replace(tmp_name, target)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+    return target
+
+
+def _cleanup_runtime_state(pid: int | None = None) -> None:
+    """Remove the runtime state file only if it still belongs to the given PID."""
+    target = runtime_state_path()
+    if not target.is_file():
+        return
+    expected_pid = pid if pid is not None else os.getpid()
+    recorded_pid: int | None = None
+    with suppress(OSError):
+        for line in target.read_text(encoding="utf-8").splitlines():
+            key, _, val = line.partition("=")
+            if key.strip() == "pid":
+                try:
+                    recorded_pid = int(val.strip())
+                except ValueError:
+                    recorded_pid = None
+    if recorded_pid == expected_pid:
+        with suppress(OSError):
+            target.unlink()
+
+
+def _is_port_available(host: str, port: int) -> bool:
+    """Return True if port is free on loopback and can be bound on host."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.05):
+            return False
+    except OSError:
+        pass
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((host, port))
+        return True
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
+def _parse_port_range(raw: str | None) -> tuple[int, int]:
+    """Parse start-end range from FSERVER_PORT_RANGE, falling back to defaults."""
+    if raw:
+        parts = raw.strip().split("-", 1)
+        if len(parts) == 2:
+            start = _parse_valid_port(parts[0])
+            end = _parse_valid_port(parts[1])
+            if start is not None and end is not None and start <= end:
+                return start, end
+    return DEFAULT_PORT, DEFAULT_PORT_SCAN_END
+
+
+def select_available_port(
+    host: str = "0.0.0.0",
+    preferred_port: int | None = None,
+    start: int = DEFAULT_PORT,
+    end: int = DEFAULT_PORT_SCAN_END,
+) -> int:
+    """Select an available TCP port or validate an explicitly requested preferred_port."""
+    if preferred_port is not None:
+        if not _is_port_available(host, preferred_port):
+            raise RuntimeError(f"Port {preferred_port} is already in use")
+        return preferred_port
+
+    for candidate in range(start, end + 1):
+        if _is_port_available(host, candidate):
+            return candidate
+    raise RuntimeError(f"No available port found in range {start}-{end}")
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    """Publish the running port/PID on startup and clean up if owned on shutdown."""
+    with suppress(OSError):
+        _write_runtime_state(_detect_active_port(), os.getpid())
+    try:
+        yield
+    finally:
+        with suppress(OSError):
+            _cleanup_runtime_state(os.getpid())
+
+
+app = FastAPI(lifespan=_lifespan)
 templates = Jinja2Templates(directory="templates")
 
 
@@ -81,7 +236,144 @@ def _route_url(prefix: str, path: Path) -> str:
     return f"{prefix}/{_quote_route_path(path)}"
 
 
-def _file_open_url(path: Path) -> str:
+CODE_TEXT_EXTENSIONS = {
+    ".py", ".pyi", ".sh", ".bash", ".zsh", ".fish",
+    ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx",
+    ".json", ".jsonl", ".ndjson", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".env",
+    ".sql", ".go", ".rs", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh",
+    ".java", ".kt", ".scala", ".rb", ".php", ".pl", ".lua", ".r", ".m", ".swift",
+    ".html", ".htm", ".css", ".scss", ".less", ".xml", ".svg",
+    ".log", ".txt", ".out", ".err", ".diff", ".patch",
+    ".mk", ".cmake", ".proto", ".thrift", ".graphql", ".tf", ".hcl",
+    ".dockerfile", ".gitignore", ".gitattributes", ".editorconfig", ".vim", ".tmux",
+}
+
+CODE_TEXT_FILENAMES = {
+    "Makefile", "makefile", "GNUmakefile", "Dockerfile", "Justfile",
+    "Procfile", "Jenkinsfile", "Vagrantfile", "README", "LICENSE",
+    "NOTICE", "CHANGELOG", "AGENTS", "CLAUDE",
+    ".bashrc", ".zshrc", ".zshenv", ".profile", ".vimrc", ".tmux.conf",
+    ".gitignore", ".gitattributes", ".editorconfig", ".env",
+}
+
+KNOWN_BINARY_EXTENSIONS = {
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp",
+    ".pdf", ".zip", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".tar",
+    ".whl", ".so", ".dylib", ".dll", ".exe", ".o", ".a", ".pyc", ".pyo",
+    ".class", ".jar", ".parquet", ".feather", ".arrow", ".db", ".sqlite", ".sqlite3",
+    ".bin", ".dat", ".mp3", ".mp4", ".mov", ".avi", ".wav",
+    ".ttf", ".otf", ".woff", ".woff2",
+}
+
+CODE_LANGUAGE_MAP = {
+    ".py": "python", ".pyi": "python",
+    ".sh": "bash", ".bash": "bash", ".zsh": "bash", ".fish": "bash",
+    ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascript",
+    ".ts": "typescript", ".tsx": "typescript",
+    ".json": "json", ".jsonl": "json", ".ndjson": "json",
+    ".yaml": "yaml", ".yml": "yaml",
+    ".toml": "ini", ".ini": "ini", ".cfg": "ini", ".conf": "ini", ".env": "ini",
+    ".sql": "sql",
+    ".go": "go",
+    ".rs": "rust",
+    ".c": "c", ".h": "c",
+    ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".hpp": "cpp", ".hh": "cpp",
+    ".java": "java",
+    ".kt": "kotlin",
+    ".scala": "scala",
+    ".rb": "ruby",
+    ".php": "php",
+    ".pl": "perl",
+    ".lua": "lua",
+    ".r": "r",
+    ".swift": "swift",
+    ".html": "xml", ".htm": "xml", ".xml": "xml", ".svg": "xml",
+    ".css": "css", ".scss": "scss", ".less": "less",
+    ".diff": "diff", ".patch": "diff",
+    ".mk": "makefile", ".cmake": "cmake",
+    ".dockerfile": "dockerfile",
+    ".md": "markdown",
+    ".proto": "protobuf",
+    ".graphql": "graphql",
+    ".vim": "vim",
+    "makefile": "makefile", "gnumakefile": "makefile",
+    "dockerfile": "dockerfile",
+    ".bashrc": "bash", ".zshrc": "bash", ".zshenv": "bash", ".profile": "bash",
+}
+
+CODE_FULL_MAX_BYTES = 1 * 1024 * 1024
+CODE_FULL_MAX_LINES = 10_000
+CODE_WINDOW_LINES = 1_000
+CODE_MAX_WINDOW_LINES = 5_000
+CODE_SNIFF_BYTES = 8192
+_LINE_SPEC_RE = re.compile(
+    r"^(?P<path>.+?):(?P<start>[1-9]\d*)(?:-(?P<end>[1-9]\d*)|:(?P<col>\d+))?$"
+)
+
+
+def _is_known_text_file(path: Path) -> bool:
+    """Return True if path matches a known text/code extension or filename."""
+    return path.suffix.lower() in CODE_TEXT_EXTENSIONS or path.name in CODE_TEXT_FILENAMES
+
+
+def _looks_like_text_file(path: Path) -> bool:
+    """Sniff up to 8 KiB to detect UTF-8 text files when extension is unknown."""
+    if _is_known_text_file(path):
+        return True
+    if path.suffix.lower() in KNOWN_BINARY_EXTENSIONS:
+        return False
+    try:
+        with path.open("rb") as f:
+            sample = f.read(CODE_SNIFF_BYTES)
+    except OSError:
+        return False
+    if b"\x00" in sample:
+        return False
+    try:
+        codecs.getincrementaldecoder("utf-8")().decode(sample, final=False)
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def _code_language(path: Path) -> str:
+    """Return a highlight.js language name for a file path."""
+    name_lower = path.name.lower()
+    if name_lower in CODE_LANGUAGE_MAP:
+        return CODE_LANGUAGE_MAP[name_lower]
+    return CODE_LANGUAGE_MAP.get(path.suffix.lower(), "plaintext")
+
+
+def _split_path_and_line_spec(raw_path: str) -> tuple[Path, int | None, int | None]:
+    """Extract optional :line[:col] or :start-end suffix when literal path does not exist."""
+    if raw_path == "~" or raw_path.startswith("~/"):
+        raw_path = f"{Path.home()}{raw_path[1:]}"
+    literal = Path(raw_path)
+    if literal.exists():
+        return literal, None, None
+    match = _LINE_SPEC_RE.match(raw_path)
+    if match:
+        candidate = Path(match.group("path"))
+        if candidate.exists():
+            start = int(match.group("start"))
+            end_raw = match.group("end")
+            end = int(end_raw) if end_raw else None
+            if end is not None and end < start:
+                start, end = end, start
+            return candidate, start, end
+    return literal, None, None
+
+
+def _line_fragment(start_line: int | None, end_line: int | None) -> str:
+    """Build a #L... URL fragment for a line or line range."""
+    if start_line is None:
+        return ""
+    if end_line is None or end_line == start_line:
+        return f"#L{start_line}"
+    return f"#L{start_line}-L{end_line}"
+
+
+def _file_open_url(path: Path, *, sniff_text: bool = False) -> str:
     """Return the default action URL for a file."""
     suffix = path.suffix.lower()
     if suffix == ".md":
@@ -92,12 +384,15 @@ def _file_open_url(path: Path) -> str:
         return _route_url("/tsv", path)
     if suffix == ".csv":
         return f"{_route_url('/tsv', path)}?delim=%2C"
+    is_text = _looks_like_text_file(path) if sniff_text else _is_known_text_file(path)
+    if is_text:
+        return _route_url("/code", path)
     return _route_url("/download", path)
 
 
 def _file_preview_url(path: Path) -> str | None:
     """Return a preview URL only for document formats with a dedicated viewer."""
-    if path.suffix.lower() in {".md", ".tsv", ".csv", ".xlsx"}:
+    if path.suffix.lower() in {".md", ".tsv", ".csv", ".xlsx"} or _is_known_text_file(path):
         return _file_open_url(path)
     return None
 
@@ -703,6 +998,188 @@ async def read_tsv(  # noqa: PLR0917
     if "error" in context:
         return context
     return templates.TemplateResponse(request, "tsv.html", context)
+
+
+def _read_code_window(
+    path: Path,
+    *,
+    start: int | None = None,
+    limit: int | None = None,
+    line: int | None = None,
+    full: bool = False,
+) -> dict[str, Any]:
+    """Stream a text file or line window without loading large logs completely."""
+    file_size = path.stat().st_size
+    with path.open("rb") as fb:
+        sample = fb.read(CODE_SNIFF_BYTES)
+    if b"\x00" in sample:
+        return {"is_binary": True}
+
+    explicit_window = start is not None or line is not None or limit is not None
+    full_max_bytes = 5 * 1024 * 1024
+    full_max_lines = 50_000
+
+    if full and not explicit_window and file_size <= full_max_bytes:
+        window_start = 1
+        window_limit = full_max_lines
+        is_windowed = False
+    elif not explicit_window:
+        if file_size <= CODE_FULL_MAX_BYTES:
+            window_start = 1
+            window_limit = CODE_FULL_MAX_LINES
+            is_windowed = False
+        else:
+            window_start = 1
+            window_limit = CODE_WINDOW_LINES
+            is_windowed = True
+    else:
+        window_limit = min(limit or CODE_WINDOW_LINES, CODE_MAX_WINDOW_LINES)
+        if start is not None:
+            window_start = max(1, start)
+        elif line is not None:
+            window_start = max(1, line - window_limit // 4)
+        else:
+            window_start = 1
+        is_windowed = True
+
+    lines: list[tuple[int, str]] = []
+    has_more = False
+    last_line_no = 0
+    char_count = 0
+    window_end_limit = window_start + window_limit
+
+    with path.open("r", encoding="utf-8", errors="replace") as ft:
+        for line_no, raw_line in enumerate(ft, start=1):
+            last_line_no = line_no
+            if line_no < window_start:
+                continue
+            if line_no >= window_end_limit:
+                has_more = True
+                break
+            text = raw_line.rstrip("\r\n")
+            lines.append((line_no, text))
+            char_count += len(text) + 1
+
+    if has_more:
+        is_windowed = True
+        total_lines: int | None = None
+    else:
+        total_lines = last_line_no
+
+    start_line = lines[0][0] if lines else window_start
+    end_line = lines[-1][0] if lines else window_start - 1
+    return {
+        "is_binary": False,
+        "lines": lines,
+        "start_line": start_line,
+        "end_line": end_line,
+        "limit": window_limit,
+        "has_prev": window_start > 1,
+        "has_more": has_more,
+        "total_lines": total_lines,
+        "is_windowed": is_windowed,
+        "file_size": file_size,
+        "human_size": human_readable.file_size(file_size, gnu=True),
+        "char_count": char_count,
+    }
+
+
+@app.get("/open/{file_path:path}", name="open_path")
+async def open_path(file_path: str) -> RedirectResponse:
+    """Resolve a path (with optional :line[:col] or :start-end) and redirect to its viewer."""
+    path, start_line, end_line = _split_path_and_line_spec(file_path)
+    if path.is_dir():
+        return RedirectResponse(
+            url=_route_url("/list", path),
+            status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+        )
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"Path not found: {file_path}")
+
+    target_url = _file_open_url(path, sniff_text=True)
+    if target_url.startswith("/code/"):
+        fragment = _line_fragment(start_line, end_line)
+        if start_line is not None:
+            file_size = path.stat().st_size
+            if file_size > CODE_FULL_MAX_BYTES or start_line > CODE_FULL_MAX_LINES:
+                target_url = f"{target_url}?line={start_line}"
+        target_url = f"{target_url}{fragment}"
+    return RedirectResponse(url=target_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+
+
+@app.get("/code/{file_path:path}", name="code")
+async def read_code(
+    request: Request,
+    file_path: str,
+    start: Annotated[Optional[int], Query(ge=1)] = None,
+    limit: Annotated[Optional[int], Query(ge=1, le=CODE_MAX_WINDOW_LINES)] = None,
+    line: Annotated[Optional[int], Query(ge=1)] = None,
+    full: Annotated[bool, Query()] = False,
+) -> Response:
+    """Render a syntax-highlighted, line-numbered code/text viewer."""
+    path = Path(file_path)
+    if path.is_dir():
+        return RedirectResponse(
+            url=_route_url("/list", path),
+            status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+        )
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"File not found: {file_path}")
+
+    redirect = _canonical_route_redirect(request, "/code", path)
+    if redirect is not None:
+        return redirect
+
+    result = _read_code_window(path, start=start, limit=limit, line=line, full=full)
+    if result["is_binary"]:
+        return RedirectResponse(
+            url=_route_url("/download", path),
+            status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+        )
+
+    code_url = _route_url("/code", path)
+    suffix = path.suffix.lower()
+    language = _code_language(path)
+    enable_highlight = language != "plaintext" and result["char_count"] <= 300_000
+    can_load_full = result["is_windowed"] and result["file_size"] <= 5 * 1024 * 1024
+
+    prev_start: int | None = None
+    if result["has_prev"]:
+        if result["lines"]:
+            prev_start = max(1, result["start_line"] - result["limit"])
+        elif result["total_lines"] is not None:
+            prev_start = max(1, result["total_lines"] - result["limit"] + 1)
+        else:
+            prev_start = max(1, result["start_line"] - result["limit"])
+    next_start = result["end_line"] + 1 if result["has_more"] else None
+
+    context = {
+        "request": request,
+        "name": path.name,
+        "copy_path": str(path.resolve()),
+        "breadcrumbs_html": render_breadcrumbs_html(path.parent, path.name),
+        "code_url": code_url,
+        "txt_url": _route_url("/txt", path),
+        "download_url": _route_url("/download", path),
+        "md_url": _route_url("/md", path) if suffix == ".md" else None,
+        "tsv_url": _route_url("/tsv", path) if suffix in {".json", ".jsonl", ".ndjson", ".tsv", ".csv"} else None,
+        "language": language,
+        "enable_highlight": enable_highlight,
+        "lines": result["lines"],
+        "start_line": result["start_line"],
+        "end_line": result["end_line"],
+        "limit": result["limit"],
+        "has_prev": result["has_prev"],
+        "has_more": result["has_more"],
+        "prev_start": prev_start,
+        "next_start": next_start,
+        "total_lines": result["total_lines"],
+        "is_windowed": result["is_windowed"],
+        "can_load_full": can_load_full,
+        "human_size": result["human_size"],
+        "code_window_lines": CODE_WINDOW_LINES,
+    }
+    return templates.TemplateResponse(request, "code.html", context)
 
 
 @app.get("/txt/{file_path:path}")
@@ -2161,9 +2638,25 @@ async def json_viewer(content: str = Query(..., description="JSON content to dis
         raise HTTPException(status_code=400, detail="Invalid JSON content")
 
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> None:
+    """CLI entrypoint that selects a port (or validates explicit port) and starts uvicorn."""
+    parser = argparse.ArgumentParser(description="Run fserver.")
+    parser.add_argument("--host", default=os.environ.get("FSERVER_HOST", "0.0.0.0"))
+    parser.add_argument("--port", type=int, default=None)
+    parser.add_argument("--reload", action=argparse.BooleanOptionalAction, default=True)
+    args = parser.parse_args(argv)
+
+    explicit_port = args.port if args.port is not None else _parse_valid_port(os.environ.get("FSERVER_PORT"))
+    start, end = _parse_port_range(os.environ.get("FSERVER_PORT_RANGE"))
+    port = select_available_port(host=args.host, preferred_port=explicit_port, start=start, end=end)
+    os.environ["FSERVER_PORT"] = str(port)
+
     import uvicorn
     from uvicorn.config import LOGGING_CONFIG
 
     LOGGING_CONFIG["formatters"]["access"]["fmt"] = "%(asctime)s " + LOGGING_CONFIG["formatters"]["access"]["fmt"]
-    uvicorn.run("fserver:app", host="0.0.0.0", port=8113, reload=True)
+    uvicorn.run("fserver:app", host=args.host, port=port, reload=args.reload)
+
+
+if __name__ == "__main__":
+    main()

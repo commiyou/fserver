@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ name }}</title>
+    {% if enable_highlight %}
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css">
+    {% endif %}
+    <style>
+    :root {
+      --page-gutter: 20px;
+      --border: #d9dee4;
+      --text: #24292f;
+      --muted: #667085;
+      --accent: #1a56a0;
+      --line-highlight: #fff8c5;
+      --line-num-highlight: #fae17d;
+    }
+
+    html,
+    body {
+      max-width: 100%;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: #f5f6f8;
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 13px;
+    }
+
+    button,
+    input {
+      font: inherit;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px var(--page-gutter);
+      background: rgba(255, 255, 255, 0.97);
+      border-bottom: 1px solid var(--border);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+      backdrop-filter: blur(8px);
+    }
+
+    .breadcrumbs {
+      display: flex;
+      flex: 1 1 auto;
+      align-items: center;
+      min-width: 0;
+      margin: 0;
+      padding: 0;
+      overflow-x: auto;
+      overflow-y: hidden;
+      list-style: none;
+      white-space: nowrap;
+      scrollbar-width: thin;
+    }
+
+    .breadcrumbs li {
+      display: flex;
+      flex: 0 0 auto;
+      align-items: center;
+      min-width: 0;
+    }
+
+    .breadcrumbs li + li::before {
+      content: "/";
+      margin: 0 7px;
+      color: #a0a7b1;
+    }
+
+    .breadcrumbs a,
+    .breadcrumbs .current {
+      overflow: hidden;
+      max-width: 220px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .breadcrumbs a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    .breadcrumbs a:hover {
+      text-decoration: underline;
+    }
+
+    .breadcrumbs .current {
+      color: #344054;
+      font-weight: 600;
+    }
+
+    .home-link {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 5px;
+      background: #f1f5f9;
+      text-decoration: none;
+    }
+
+    .topbar-actions {
+      display: flex;
+      flex: 0 0 auto;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 30px;
+      padding: 5px 10px;
+      color: var(--text);
+      background: #fff;
+      border: 1px solid #c8ced6;
+      border-radius: 5px;
+      box-sizing: border-box;
+      cursor: pointer;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+
+    .button:hover {
+      color: var(--accent);
+      border-color: var(--accent);
+      text-decoration: none;
+    }
+
+    .button.active {
+      color: #fff;
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .content {
+      padding: 14px var(--page-gutter) 24px;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 16px;
+      padding: 8px 12px;
+      margin-bottom: 10px;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+    }
+
+    .toolbar-left,
+    .toolbar-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #eff4fb;
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .meta-text {
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .jump-form {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0;
+    }
+
+    .jump-input {
+      width: 108px;
+      height: 30px;
+      padding: 4px 8px;
+      border: 1px solid #c8ced6;
+      border-radius: 5px;
+      box-sizing: border-box;
+    }
+
+    .code-card {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+      overflow: hidden;
+    }
+
+    .code-wrap {
+      overflow-x: auto;
+    }
+
+    .code-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      font-size: 12.5px;
+      line-height: 1.55;
+      tab-size: 4;
+    }
+
+    .code-table tr[id^="L"] {
+      scroll-margin-top: 84px;
+    }
+
+    .code-table tr:hover {
+      background: #f8fafc;
+    }
+
+    .code-table tr.is-highlighted {
+      background: var(--line-highlight);
+    }
+
+    .code-table td {
+      padding: 0;
+      vertical-align: top;
+    }
+
+    .line-num {
+      width: 1%;
+      min-width: 52px;
+      padding: 0 10px !important;
+      text-align: right;
+      color: #8c959f;
+      background: #fafbfc;
+      border-right: 1px solid #eaeef2;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .line-num a {
+      display: block;
+      color: inherit;
+      text-decoration: none;
+    }
+
+    .line-num a:hover {
+      color: var(--accent);
+    }
+
+    .code-table tr.is-highlighted .line-num {
+      background: var(--line-num-highlight);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .line-code {
+      padding: 0 14px !important;
+      white-space: pre;
+      color: var(--text);
+    }
+
+    .code-table.wrap .line-code {
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .empty-banner {
+      padding: 28px 16px;
+      text-align: center;
+      color: var(--muted);
+    }
+
+    @media (max-width: 760px) {
+      :root {
+        --page-gutter: 10px;
+      }
+
+      .topbar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+      }
+    }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      {{ breadcrumbs_html | safe }}
+
+      <div class="topbar-actions">
+        <button class="button copy-path-button" type="button" data-copy-path="{{ copy_path }}" title="{{ copy_path }}">复制路径</button>
+        <button class="button" type="button" id="copy-link-button">复制行链接</button>
+        <button class="button" type="button" id="wrap-toggle">自动换行</button>
+        {% if md_url %}
+        <a class="button" href="{{ md_url }}">Markdown</a>
+        {% endif %}
+        {% if tsv_url %}
+        <a class="button" href="{{ tsv_url }}">表格视图</a>
+        {% endif %}
+        <a class="button" href="{{ txt_url }}">Raw</a>
+        <a class="button" href="{{ download_url }}">下载</a>
+      </div>
+    </header>
+
+    <main class="content">
+      <section class="toolbar">
+        <div class="toolbar-left">
+          <span class="badge">{{ language }}</span>
+          <span class="meta-text">{{ human_size }}</span>
+          {% if lines %}
+          <span class="meta-text">
+            显示第 {{ start_line }}–{{ end_line }} 行{% if total_lines is not none %} / 共 {{ total_lines }} 行{% endif %}
+          </span>
+          {% endif %}
+        </div>
+
+        <div class="toolbar-right">
+          <form class="jump-form" id="jump-form">
+            <input class="jump-input" type="number" min="1" id="jump-line-input" placeholder="跳到行号">
+            <button class="button" type="submit">跳转</button>
+          </form>
+          {% if is_windowed %}
+            {% if prev_start is not none %}
+            <a class="button" href="{{ code_url }}?start={{ prev_start }}&limit={{ limit }}">上一页</a>
+            {% endif %}
+            {% if has_more and next_start is not none %}
+            <a class="button" href="{{ code_url }}?start={{ next_start }}&limit={{ limit }}">下一页</a>
+            {% endif %}
+            {% if can_load_full %}
+            <a class="button" href="{{ code_url }}?full=1">加载全部</a>
+            {% endif %}
+          {% endif %}
+        </div>
+      </section>
+
+      <section class="code-card">
+        {% if lines %}
+        <div class="code-wrap">
+          <table class="code-table" id="code-table">
+            <tbody>
+              {% for line_no, text in lines %}
+              <tr id="L{{ line_no }}" data-line="{{ line_no }}">
+                <td class="line-num"><a href="#L{{ line_no }}" data-line="{{ line_no }}">{{ line_no }}</a></td>
+                <td class="line-code">{{ text }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="empty-banner">（空文件）</div>
+        {% endif %}
+      </section>
+    </main>
+
+    {% if enable_highlight %}
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+    {% endif %}
+    <script>
+    (function() {
+      "use strict";
+
+      var codeUrl = {{ code_url | tojson }};
+      var language = {{ language | tojson }};
+      var enableHighlight = {{ enable_highlight | tojson }};
+      var isWindowed = {{ is_windowed | tojson }};
+      var renderedStart = {{ start_line | tojson }};
+      var renderedEnd = {{ end_line | tojson }};
+
+      var breadcrumbs = document.querySelector(".breadcrumbs");
+      if (breadcrumbs) {
+        window.requestAnimationFrame(function() {
+          breadcrumbs.scrollLeft = breadcrumbs.scrollWidth;
+        });
+      }
+
+      function copyText(value, button, defaultLabel) {
+        var done = function() {
+          button.textContent = "已复制";
+          window.setTimeout(function() { button.textContent = defaultLabel; }, 1400);
+        };
+        var fallback = function() {
+          var textarea = document.createElement("textarea");
+          textarea.value = value;
+          textarea.style.cssText = "position:fixed;left:-9999px;top:0";
+          document.body.appendChild(textarea);
+          textarea.select();
+          document.execCommand("copy");
+          textarea.remove();
+          done();
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(value).then(done, fallback);
+        } else {
+          fallback();
+        }
+      }
+
+      var copyPathButton = document.querySelector(".copy-path-button");
+      if (copyPathButton) {
+        copyPathButton.addEventListener("click", function() {
+          copyText(copyPathButton.getAttribute("data-copy-path"), copyPathButton, "复制路径");
+        });
+      }
+
+      var copyLinkButton = document.getElementById("copy-link-button");
+      if (copyLinkButton) {
+        copyLinkButton.addEventListener("click", function() {
+          copyText(window.location.href, copyLinkButton, "复制行链接");
+        });
+      }
+
+      var codeTable = document.getElementById("code-table");
+      var wrapToggle = document.getElementById("wrap-toggle");
+      var wrapStorageKey = "fserver:code:wrap";
+      if (codeTable && wrapToggle) {
+        var applyWrap = function(enabled) {
+          codeTable.classList.toggle("wrap", enabled);
+          wrapToggle.classList.toggle("active", enabled);
+        };
+        try {
+          applyWrap(window.localStorage.getItem(wrapStorageKey) === "1");
+        } catch (_err) {
+          applyWrap(false);
+        }
+        wrapToggle.addEventListener("click", function() {
+          var next = !codeTable.classList.contains("wrap");
+          applyWrap(next);
+          try {
+            window.localStorage.setItem(wrapStorageKey, next ? "1" : "0");
+          } catch (_err) {}
+        });
+      }
+
+      function parseLineHash(hash) {
+        var match = /^#L?(\d+)(?:-L?(\d+))?$/i.exec(hash || "");
+        if (!match) return null;
+        var start = parseInt(match[1], 10);
+        var end = match[2] ? parseInt(match[2], 10) : start;
+        if (isNaN(start) || start < 1) return null;
+        if (isNaN(end) || end < 1) end = start;
+        return {
+          start: Math.min(start, end),
+          end: Math.max(start, end)
+        };
+      }
+
+      function hasExplicitWindowQuery() {
+        var params = new URLSearchParams(window.location.search);
+        return params.has("start") || params.has("line");
+      }
+
+      var anchorLine = null;
+
+      function applyHashHighlight(shouldScroll) {
+        if (!codeTable) return;
+        var prev = codeTable.querySelectorAll("tr.is-highlighted");
+        for (var i = 0; i < prev.length; i++) {
+          prev[i].classList.remove("is-highlighted");
+        }
+        var range = parseLineHash(window.location.hash);
+        if (!range) return;
+
+        if (
+          isWindowed &&
+          !hasExplicitWindowQuery() &&
+          (range.start < renderedStart || range.start > renderedEnd)
+        ) {
+          window.location.replace(codeUrl + "?line=" + range.start + window.location.hash);
+          return;
+        }
+
+        var firstRow = null;
+        for (var line = range.start; line <= range.end; line++) {
+          var row = document.getElementById("L" + line);
+          if (row) {
+            row.classList.add("is-highlighted");
+            if (!firstRow) firstRow = row;
+          }
+        }
+        if (shouldScroll && firstRow) {
+          firstRow.scrollIntoView({ block: "center" });
+        }
+      }
+
+      if (codeTable) {
+        codeTable.addEventListener("click", function(event) {
+          var link = event.target.closest(".line-num a");
+          if (!link) return;
+          event.preventDefault();
+          var clicked = parseInt(link.getAttribute("data-line"), 10);
+          if (isNaN(clicked)) return;
+          var hash;
+          if (event.shiftKey && anchorLine !== null) {
+            var lo = Math.min(anchorLine, clicked);
+            var hi = Math.max(anchorLine, clicked);
+            hash = lo === hi ? "#L" + lo : "#L" + lo + "-L" + hi;
+          } else {
+            anchorLine = clicked;
+            hash = "#L" + clicked;
+          }
+          window.history.replaceState(null, "", hash);
+          applyHashHighlight(false);
+        });
+      }
+
+      var jumpForm = document.getElementById("jump-form");
+      var jumpInput = document.getElementById("jump-line-input");
+      if (jumpForm && jumpInput) {
+        jumpForm.addEventListener("submit", function(event) {
+          event.preventDefault();
+          var target = parseInt(jumpInput.value, 10);
+          if (isNaN(target) || target < 1) return;
+          if (codeTable && target >= renderedStart && target <= renderedEnd) {
+            window.history.replaceState(null, "", "#L" + target);
+            applyHashHighlight(true);
+          } else {
+            window.location.href = codeUrl + "?line=" + target + "#L" + target;
+          }
+        });
+      }
+
+      function splitHighlightedHtmlByLine(html) {
+        var lines = [];
+        var openTags = [];
+        var current = "";
+        var tokenRe = /<\/?span\b[^>]*>|\n/g;
+        var lastIndex = 0;
+        var match;
+
+        while ((match = tokenRe.exec(html)) !== null) {
+          current += html.slice(lastIndex, match.index);
+          var token = match[0];
+          if (token === "\n") {
+            for (var c = openTags.length - 1; c >= 0; c--) {
+              current += "</span>";
+            }
+            lines.push(current);
+            current = openTags.join("");
+          } else if (token.slice(0, 2) === "</") {
+            if (openTags.length > 0) {
+              openTags.pop();
+            }
+            current += token;
+          } else {
+            openTags.push(token);
+            current += token;
+          }
+          lastIndex = tokenRe.lastIndex;
+        }
+        current += html.slice(lastIndex);
+        lines.push(current);
+        return lines;
+      }
+
+      function highlightCodeLines() {
+        if (!enableHighlight || !codeTable || !window.hljs || !window.hljs.getLanguage) return;
+        if (!window.hljs.getLanguage(language)) return;
+        var cells = codeTable.querySelectorAll("td.line-code");
+        if (!cells.length) return;
+        var rawLines = [];
+        for (var i = 0; i < cells.length; i++) {
+          rawLines.push(cells[i].textContent);
+        }
+        try {
+          var highlighted = window.hljs.highlight(rawLines.join("\n"), {
+            language: language,
+            ignoreIllegals: true
+          }).value;
+          var renderedLines = splitHighlightedHtmlByLine(highlighted);
+          if (renderedLines.length === cells.length) {
+            for (var j = 0; j < cells.length; j++) {
+              cells[j].innerHTML = renderedLines[j];
+            }
+          }
+        } catch (_err) {}
+      }
+
+      applyHashHighlight(true);
+      window.addEventListener("hashchange", function() {
+        applyHashHighlight(true);
+      });
+      window.addEventListener("DOMContentLoaded", highlightCodeLines);
+      if (document.readyState !== "loading") {
+        highlightCodeLines();
+      }
+    })();
+    </script>
+  </body>
+</html>

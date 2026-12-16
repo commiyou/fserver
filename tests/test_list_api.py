@@ -41,9 +41,16 @@ class ListApiTests(unittest.TestCase):
         )
         self.assertEqual(
             files["plain.txt"]["url"],
+            "/code/tests/fixtures/plain.txt",
+        )
+        self.assertEqual(
+            files["plain.txt"]["preview_url"],
+            "/code/tests/fixtures/plain.txt",
+        )
+        self.assertEqual(
+            files["plain.txt"]["download_url"],
             "/download/tests/fixtures/plain.txt",
         )
-        self.assertNotIn("preview_url", files["plain.txt"])
 
     def test_list_page_uses_the_tabulator_template(self):
         request = Request(
@@ -107,7 +114,7 @@ class ListApiTests(unittest.TestCase):
             f"/list//{str(absolute_directory).lstrip('/')}",
         )
 
-    def test_unsupported_file_urls_default_to_download(self):
+    def test_text_file_list_urls_open_code_viewer(self):
         file_path = Path("tests/fixtures/plain.txt")
         request = Request(
             {
@@ -127,8 +134,42 @@ class ListApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 307)
         self.assertEqual(
             response.headers["location"],
-            "/download/tests/fixtures/plain.txt",
+            "/code/tests/fixtures/plain.txt",
         )
+
+    def test_unsupported_file_urls_default_to_download(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            binary_path = Path(temp_dir) / "sample.bin"
+            binary_path.write_bytes(b"\x00\x01\x02\xff")
+
+            files = {
+                item["name"]: item
+                for item in fserver.get_directory_contents(temp_dir)
+            }
+            self.assertTrue(files["sample.bin"]["url"].startswith("/download/"))
+            self.assertNotIn("preview_url", files["sample.bin"])
+
+            list_route = fserver._route_url("/list", binary_path)
+            request = Request(
+                {
+                    "type": "http",
+                    "method": "GET",
+                    "path": list_route,
+                    "raw_path": list_route.encode(),
+                    "headers": [],
+                    "query_string": b"",
+                    "scheme": "http",
+                    "server": ("testserver", 80),
+                    "client": ("testclient", 1),
+                }
+            )
+            response = asyncio.run(fserver.list_files(request, binary_path))
+
+            self.assertEqual(response.status_code, 307)
+            self.assertEqual(
+                response.headers["location"],
+                fserver._route_url("/download", binary_path),
+            )
 
     def test_xlsx_urls_open_the_xlsx_viewer(self):
         with tempfile.TemporaryDirectory() as temp_dir:

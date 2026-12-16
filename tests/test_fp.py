@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import tempfile
 import unittest
 from contextlib import chdir, redirect_stdout
@@ -29,6 +30,56 @@ class DefaultHostTests(unittest.TestCase):
     @patch.object(fp.socket, "getfqdn", return_value="devbox.example.com")
     def test_other_platforms_keep_fqdn(self, _getfqdn, _gethostname):
         self.assertEqual(fp.default_host(), "devbox.example.com")
+
+
+
+class DefaultPortTests(unittest.TestCase):
+    def test_env_overrides_runtime_state(self):
+        with tempfile.TemporaryDirectory() as td:
+            state_dir = Path(td) / "fserver"
+            state_dir.mkdir(parents=True)
+            (state_dir / "runtime").write_text(f"port=8115\npid={os.getpid()}\n", encoding="utf-8")
+            with patch.dict(os.environ, {"XDG_STATE_HOME": td, "FSERVER_PORT": "8119"}, clear=False):
+                self.assertEqual(fp.default_port(), 8119)
+
+    def test_live_runtime_state_used_when_env_unset(self):
+        with tempfile.TemporaryDirectory() as td:
+            state_dir = Path(td) / "fserver"
+            state_dir.mkdir(parents=True)
+            (state_dir / "runtime").write_text(f"port=8115\npid={os.getpid()}\n", encoding="utf-8")
+            env = {k: v for k, v in os.environ.items() if k != "FSERVER_PORT"}
+            env["XDG_STATE_HOME"] = td
+            with patch.dict(os.environ, env, clear=True):
+                self.assertEqual(fp.default_port(), 8115)
+
+    def test_stale_runtime_state_falls_back_to_default(self):
+        with tempfile.TemporaryDirectory() as td:
+            state_dir = Path(td) / "fserver"
+            state_dir.mkdir(parents=True)
+            (state_dir / "runtime").write_text("port=8115\npid=999999\n", encoding="utf-8")
+            env = {k: v for k, v in os.environ.items() if k != "FSERVER_PORT"}
+            env["XDG_STATE_HOME"] = td
+            with (
+                patch.dict(os.environ, env, clear=True),
+                patch.object(fp, "_is_pid_alive", return_value=False),
+            ):
+                self.assertEqual(fp.default_port(), 8113)
+
+    def test_explicit_cli_port_overrides_env_and_runtime_state(self):
+        with tempfile.TemporaryDirectory() as td:
+            state_dir = Path(td) / "fserver"
+            state_dir.mkdir(parents=True)
+            (state_dir / "runtime").write_text(f"port=8115\npid={os.getpid()}\n", encoding="utf-8")
+            target = Path(td) / "demo.txt"
+            target.write_text("hi\n", encoding="utf-8")
+            stdout = io.StringIO()
+            with (
+                patch.dict(os.environ, {"XDG_STATE_HOME": td, "FSERVER_PORT": "8119"}, clear=False),
+                redirect_stdout(stdout),
+            ):
+                exit_code = fp.main(["--host", "localhost", "--port", "8120", str(target)])
+            self.assertEqual(exit_code, 0)
+            self.assertIn("http://localhost:8120/list/", stdout.getvalue())
 
 
 class HtmlExportTests(unittest.TestCase):
