@@ -301,6 +301,25 @@ async def download_file(file_path: str) -> Response:
     return FileResponse(file_path)
 
 
+def _tsv_cache_key(
+    path: Path,
+    names_list: tuple[str, ...] | None,
+    header: bool,
+    delim: str,
+    sheet: str | None,
+) -> tuple[Any, ...]:
+    stat = path.stat()
+    return (
+        str(path.resolve()),
+        stat.st_mtime_ns,
+        stat.st_size,
+        names_list,
+        header,
+        delim,
+        sheet,
+    )
+
+
 def read_file(
     file_path: str,
     names_list: tuple[str, ...] | None = None,
@@ -308,34 +327,55 @@ def read_file(
     header: bool = True,
     delim: str = "\t",
     sheet: str | None = None,
+    reload: bool = False,
 ) -> DataFrame | None:
-    """以file name为key load&cache文件"""
+    """以文件路径及 mtime/size 为 key load&cache 文件"""
     if not delim:
         raise HTTPException(status_code=400, detail="delim must not be empty")
-    k = (file_path, names_list, header, delim, sheet)
-    if k in cache:
-        return cache[k]
     path = Path(file_path)
-    print(header)
+    if not path.is_file():
+        return None
     if path.stat().st_size == 0:
         return None
+    k = _tsv_cache_key(path, names_list, header, delim, sheet)
+    if reload and k in cache:
+        del cache[k]
+    if k in cache:
+        return cache[k]
     if path.is_file():
-        print(path.suffix, file=sys.stderr)
         if path.suffix.lower() == ".xlsx":
-            df = pd.read_excel(path, sheet_name=sheet if sheet else 0)
+            df = pd.read_excel(path, sheet_name=sheet if sheet else 0, dtype=str)
+            df = df.fillna("")
             df.columns = [str(x).replace(".", "-") for x in df.columns]
         elif path.suffix in {".json", ".ndjson"}:
-            df = pd.read_json(path, dtype=str, lines=True)
+            df = pd.read_json(path, dtype=str, lines=True).fillna("")
         else:
             try:
                 if names_list:
-                    df = pd.read_csv(path, sep=delim, names=list(names_list))
+                    df = pd.read_csv(
+                        path,
+                        sep=delim,
+                        names=list(names_list),
+                        dtype=str,
+                        keep_default_na=False,
+                    )
                 elif header:
-                    df = pd.read_csv(path, sep=delim)
+                    df = pd.read_csv(
+                        path,
+                        sep=delim,
+                        dtype=str,
+                        keep_default_na=False,
+                    )
                 else:
-                    df = pd.read_csv(path, sep=delim, header=None)
+                    df = pd.read_csv(
+                        path,
+                        sep=delim,
+                        header=None,
+                        dtype=str,
+                        keep_default_na=False,
+                    )
                     df.columns = [f"col{i}" for i in range(df.shape[1])]
-                # 列名中的 '.' 会被前端 DataTables 当作嵌套路径，统一替换
+                # 列名中的 '.' 会被前端 Tabulator 当作嵌套路径，统一替换
                 df.columns = [str(x).replace(".", "-") for x in df.columns]
             except pd.errors.ParserError:
                 # Fallback for ragged files (variable column counts)
@@ -430,20 +470,15 @@ def _build_tsv_context(  # noqa: PLR0913
     if not path.is_file():
         return {"error": f"File not found: {file_path}"}
 
-    k = (file_path, tuple(names.split(",")) if names else None, header, delim, sheet)
-    print(f"reload {reload}, incache {k in cache}, {file_path}")
-    if reload and k in cache:
-        del cache[k]
-    names_list = None
-    if names:
-        names_list = tuple(names.split(","))
+    names_list = tuple(names.split(",")) if names else None
 
     df = read_file(
         file_path,
         names_list,
-        header=header,
+        header=header if header is not None else True,
         delim=delim,
         sheet=sheet,
+        reload=bool(reload),
     )
     if df is None:
         return {"error": "File not found or empty."}
@@ -482,8 +517,11 @@ def _build_tsv_context(  # noqa: PLR0913
     return {
         "request": request,
         "path": file_path,
+        "encoded_path": _quote_route_path(path),
         "copy_path": str(path.resolve()),
         "parent_path": str(parent_path),
+        "parent_url": _route_url("/list", parent_path),
+        "excel_url": _route_url("/excel", path),
         "name": name,
         "columns": columns,
         "length": length,
@@ -1802,21 +1840,105 @@ async def api_tsv_key(
     header: Optional[bool] = True,
     delim: str = "\t",
     sheet: Optional[str] = None,
+    limit: int = 300,
 ):
-    """tsv html get keys of tsv file"""
+    """Return top unique non-empty values for a column (capped to avoid UI freeze)."""
     path = Path(file_path)
     if not path.is_file():
         return {"error": f"File not found: {file_path}"}
 
     names_list = tuple(names.split(",")) if names else None
-    if reload and (file_path, names_list, header, delim, sheet) in cache:
-        del cache[(file_path, names_list, header, delim, sheet)]
+    df = read_file(
+        file_path,
+        names_list,
+        header=header if header is not None else True,
+        delim=delim,
+        sheet=sheet,
+        reload=bool(reload),
+    )
+    if df is None or str(key) not in df.columns:
+        return JSONResponse([])
 
-    df = read_file(file_path, names_list, header=header, delim=delim, sheet=sheet)
-    assert df is not None
-    keys = df[str(key)].dropna().unique().tolist()
-
+    series = df[str(key)].dropna().astype(str)
+    series = series[series != ""]
+    top_n = max(1, min(limit, 2000))
+    keys = series.value_counts().head(top_n).index.tolist()
     return JSONResponse(keys)
+
+
+@app.get("/api/tsv/stats/{file_path:path}")
+async def api_tsv_stats(
+    file_path: str,
+    col: str,
+    reload: Optional[bool] = False,
+    names: Optional[str] = None,
+    header: Optional[bool] = True,
+    delim: str = "\t",
+    sheet: Optional[str] = None,
+    top_n: int = 10,
+) -> JSONResponse:
+    """Return distribution summary and numeric quantiles for a single column."""
+    path = Path(file_path)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"File not found: {file_path}")
+
+    names_list = tuple(names.split(",")) if names else None
+    df = read_file(
+        file_path,
+        names_list,
+        header=header if header is not None else True,
+        delim=delim,
+        sheet=sheet,
+        reload=bool(reload),
+    )
+    if df is None:
+        raise HTTPException(status_code=404, detail="File not found or empty.")
+    if col not in df.columns:
+        raise HTTPException(status_code=404, detail=f"Column not found: {col}")
+
+    total_rows = len(df)
+    raw_series = df[col].fillna("").astype(str)
+    non_empty = raw_series[raw_series.str.strip() != ""]
+    non_empty_count = int(len(non_empty))
+    empty_count = total_rows - non_empty_count
+    unique_count = int(non_empty.nunique())
+
+    vc = non_empty.value_counts().head(max(1, min(top_n, 50)))
+    top_values = [
+        {
+            "value": str(val),
+            "count": int(cnt),
+            "ratio": round(int(cnt) / non_empty_count, 4) if non_empty_count else 0.0,
+        }
+        for val, cnt in vc.items()
+    ]
+
+    numeric_stats: dict[str, Any] | None = None
+    if non_empty_count > 0:
+        nums = pd.to_numeric(non_empty, errors="coerce")
+        finite = nums[nums.notna() & nums.map(lambda v: v == v and abs(v) != float("inf"))]
+        if len(finite) / non_empty_count >= 0.8 and len(finite) > 0:
+            numeric_stats = {
+                "count": int(len(finite)),
+                "min": round(float(finite.min()), 6),
+                "p50": round(float(finite.quantile(0.5)), 6),
+                "mean": round(float(finite.mean()), 6),
+                "p95": round(float(finite.quantile(0.95)), 6),
+                "max": round(float(finite.max()), 6),
+            }
+
+    return JSONResponse(
+        {
+            "column": col,
+            "totalRows": total_rows,
+            "nonEmptyCount": non_empty_count,
+            "emptyCount": empty_count,
+            "nonEmptyRate": round(non_empty_count / total_rows, 4) if total_rows else 0.0,
+            "uniqueCount": unique_count,
+            "topValues": top_values,
+            "numeric": numeric_stats,
+        }
+    )
 
 
 @app.get("/api/tsv/{file_path:path}")
@@ -1828,6 +1950,7 @@ async def api_tsv(
     reload: Optional[bool] = False,
     key: Optional[str] = None,
     value: Optional[str] = None,
+    q: Optional[str] = None,
     draw: Optional[int] = -1,
     names: Optional[str] = None,
     header: Optional[bool] = True,
@@ -1836,65 +1959,56 @@ async def api_tsv(
     delim: str = "\t",
     sheet: Optional[str] = None,
 ):
-    """return table data as json for datatables ajax call"""
+    """return table data as json for tabulator ajax call"""
     path = Path(file_path)
     if not path.is_file():
         return {"error": f"File not found: {file_path}"}
 
     names_list = tuple(names.split(",")) if names else None
-    if reload and (file_path, names_list, header, delim, sheet) in cache:
-        del cache[(file_path, names_list, header, delim, sheet)]
-
-    df = read_file(file_path, names_list, header=header, delim=delim, sheet=sheet)
+    df = read_file(
+        file_path,
+        names_list,
+        header=header if header is not None else True,
+        delim=delim,
+        sheet=sheet,
+        reload=bool(reload),
+    )
 
     if df is None:
         return {"error": "File not found."}
 
     records_total = len(df)
 
-    # print("columns", df.columns, "key", key, f"value:{type(value)}", value, "@@")
-    if key and value is not None:
-        column_dtype = df[key].dtypes
-        print("Column data type:", column_dtype)
-
-        # Convert the object `s` to the column's data type
-        if column_dtype == "int64":
-            converted_value = int(value)
-        elif column_dtype == "float64":
-            converted_value = float(value)
-        elif column_dtype == "bool":
-            converted_value = bool(value)
-        elif column_dtype == "datetime64[ns]":
-            converted_value = pd.to_datetime(value)
-        else:
-            converted_value = str(value)
-        df_filtered = df[df[key] == converted_value]
+    if key and value is not None and value != "" and key in df.columns:
+        df_filtered = df[df[key].fillna("").astype(str) == str(value)]
     else:
         df_filtered = df
 
-    # 获取搜索参数
-    search_value = request.query_params.get("search[value]", "")
-    if search_value:
-        filtered_df = df_filtered[
-            df_filtered.apply(lambda row: row.astype(str).str.contains(search_value).any(), axis=1)
-        ]
+    search_value = (q if q is not None else request.query_params.get("search[value]", "")).strip()
+    if search_value and len(df_filtered) > 0:
+        mask = pd.Series(False, index=df_filtered.index)
+        for col in df_filtered.columns:
+            mask |= (
+                df_filtered[col]
+                .fillna("")
+                .astype(str)
+                .str.contains(search_value, case=False, regex=False, na=False)
+            )
+        filtered_df = df_filtered[mask]
     else:
         filtered_df = df_filtered
 
-    # print(
-    #         len(filtered_df),
-    #         start,
-    #         length,
-    #         filtered_df[start : start + 1].to_dict(orient="records"),
-    #         )
+    safe_start = max(0, start or 0)
+    safe_length = length if length is not None else 500
+    sliced = filtered_df[safe_start : safe_start + safe_length] if safe_length > 0 else filtered_df[safe_start:]
 
     return JSONResponse(
         {
-            "data": (filtered_df[start : start + length] if length > 0 else filtered_df[start:])
-            .fillna("")
-            .to_dict(orient="records"),
+            "data": sliced.fillna("").to_dict(orient="records"),
             "recordsTotal": records_total,
             "recordsFiltered": len(filtered_df),
+            "start": safe_start,
+            "length": safe_length,
             "draw": draw,
         },
     )

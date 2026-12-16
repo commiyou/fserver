@@ -11,23 +11,31 @@ A lightweight file server and data viewer for engineers. It provides directory b
 - Browse local directories and files with URL paths that map directly to the filesystem.
 - Load directory listings through `GET /api/list/{path}` and render them with Tabulator.
 - Copy the current absolute directory, Markdown, or table path with one click.
-- Filename clicks open Markdown for `.md`, the table viewer for `.tsv`/`.csv`/`.xlsx`, and download all other files.
+- Filename clicks open Markdown for `.md`, the spreadsheet viewer (`/xlsx`) for `.xlsx`, the table viewer (`/tsv`) for `.tsv`/`.csv`, and download all other files.
 - The list and Markdown pages share the same breadcrumb component, with horizontal scrolling for long paths.
 - Upload files to a target directory through the UI or API.
 - Download original files.
 - Convert TSV, CSV, and JSON Lines data into Excel workbooks.
 
-### Tabular viewer
+### Spreadsheet viewer (`/xlsx`)
 
-- Supports TSV, CSV, JSON Lines, and XLSX.
-- Server-side pagination for large files.
-- Search and filter by column and value.
-- Hide and show columns.
-- Automatically format JSON values inside cells.
-- Render image URL previews.
+- Dedicated viewer for `.xlsx` workbooks; clicking `.xlsx` in `/list` or opening `.xlsx` via `/tsv/{path}` redirects to `/xlsx/{path}` by default (pass `?mode=tsv` to switch to Tabulator).
+- Supports bottom sheet tabs (with chart/image badges and URL `?sheet=` sync), merged cells, frozen header rows, draggable column widths, cell styles (fonts, colors, fills, alignment, wrapping), and hyperlinks.
+- Extracts and renders native Excel charts (bar, horizontal bar, line, pie, etc.) via Chart.js.
+- Supports both floating images (with show/dim/hide toggle) and WPS/Excel `DISPIMG` embedded cell images, with click-to-zoom lightbox preview.
+- Includes in-page search highlighting (Enter to jump), a top formula/cell preview bar with one-click copy, row pagination, and automatic cache invalidation keyed by `(mtime, size)`.
+
+### Tabular viewer (`/tsv`)
+
+- Supports TSV, CSV, JSON Lines, and XLSX (`?mode=tsv&sheet=...`).
+- Cache keys include `(mtime, size)` so disk updates take effect automatically; TSV/CSV columns are read as strings to preserve long numeric IDs and leading zeros, with smart numeric/text sorting.
+- Supports local filtering and **full-file server-side search** (`q`), column value filtering (capped to top 300 frequent values), multi-column header filters, and batch pagination (previous/next batch).
+- Automatically detects and renders `http(s)://` links, image URLs (with lightbox preview), and formatted JSON inside cells (toggleable).
+- Includes a top cell preview bar (one-click copy, JSON expand/format, direct link open) and wrap/compact row toggles.
+- Includes **column distribution & numeric stats** (non-empty rate, unique count, top-10 frequency bars, and `min/p50/mean/p95/max` quantiles; click any top value to filter).
+- Column picker supports column search and quick select-all / none / first-10 actions; supports copying filtered rows as TSV or exporting filtered rows as CSV.
 - Load ragged TSV/CSV files in compatibility mode and show a warning.
-- The tabular viewer uses Tabulator with column resizing, a frozen first column, visibility controls, and persisted layout.
-- The page header can copy the absolute path of the current table file.
+- Built on Tabulator with column resizing, a frozen first column, visibility controls, and persisted layout.
 
 ### Markdown viewer
 
@@ -166,17 +174,20 @@ Override the server address with `--host`, `--port`, and `--scheme`. Defaults ar
 
 - `GET /list/{path}`: Browse a directory. `.md`, `.tsv`, `.csv`, and `.xlsx` files open a viewer; other files download.
 - `GET /api/list/{path}`: Return absolute path, directory entries, metadata, breadcrumbs, and default-open/preview/download URLs as JSON.
-- `GET /tsv/{path}`: Open the Tabulator tabular viewer.
-  - `start`: Starting row, default `0`.
-  - `length`: Number of rows, default `1000`.
-  - `key` / `value`: Filter by column name and value.
+- `GET /xlsx/{path}`: Open the dedicated `.xlsx` spreadsheet viewer.
+  - `sheet`: Sheet name or index.
+  - `row_start` / `row_limit`: Pagination offset and page size (defaults `0` / `500`, `-1` for all rows).
+  - `reload`: Set `true` to bypass cache.
+- `GET /tsv/{path}`: Open the Tabulator tabular viewer (redirects `.xlsx` to `/xlsx/{path}` with `307` unless `mode=tsv` is passed).
+  - `start` / `length`: Batch starting row and batch size, defaults `0` / `1000`.
+  - `key` / `value`: Filter by column name and exact value.
+  - `q`: Full-file server-side keyword search (case-insensitive).
+  - `sheet`: Target sheet name when viewing `.xlsx`.
+  - `mode`: Pass `tsv` to open `.xlsx` directly in Tabulator without redirecting.
   - `names`: Comma-separated custom column names.
   - `header`: Whether the first row is a header.
   - `delim`: Field delimiter, defaulting to `\t`; pass `delim=,` for CSV.
-  - `json_cols`: Columns to format as JSON.
-  - `json_link_cols`: Columns to render as JSON links.
-  - `image_cols`: Columns to render as image previews.
-  - `hide_cols`: Columns hidden by default.
+  - `json_cols` / `json_link_cols` / `image_cols` / `hide_cols`: Explicitly specify JSON, image, or hidden columns.
 - `GET /md/{path}`: Render a Markdown file.
 - `GET /md/{path}?download=1`: Download the rendered interactive HTML.
 - `GET /txt/{path}`: View a file as plain text.
@@ -188,16 +199,20 @@ Override the server address with `--host`, `--port`, and `--scheme`. Defaults ar
 
 ### Utility endpoints
 
-- `GET /api/tsv/key/{path}`: Return unique values for a column.
+- `GET /api/tsv/key/{path}`: Return top frequent unique values for a column (capped at 300 by default).
+- `GET /api/tsv/stats/{path}`: Return column non-empty rate, unique count, top-N frequency distribution, and numeric quantiles.
+- `GET /api/xlsx/meta/{path}`: Return `.xlsx` workbook metadata and sheet list.
+- `GET /api/xlsx/sheet/{path}`: Return paginated cells, styles, charts, and floating image metadata for one `.xlsx` sheet.
+- `GET /api/xlsx/image/{path}`: Return extracted floating or `DISPIMG` cell image bytes by ID.
 - `GET /json_viewer`: Open the standalone JSON formatter.
 
 ## Architecture
 
-- Backend: Python, FastAPI, Pandas, and Aiofiles.
+- Backend: Python, FastAPI, Pandas, OpenPyXL, and Aiofiles.
 - Templates: Jinja2 and native HTML.
-- Table interactions: Tabulator.
+- Table and chart interactions: Tabulator and Chart.js.
 - Markdown: Python-Markdown, code highlighting, Mermaid, and column-resizer.
-- Caching: `cachetools` caches loaded DataFrames for 48 hours by default.
+- Caching: `cachetools` caches loaded data keyed by path and `(mtime, size)` for automatic invalidation on file changes.
 
 ## Notes
 

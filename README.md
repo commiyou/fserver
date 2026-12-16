@@ -11,23 +11,31 @@
 - 浏览本地目录和文件，目录路径与 URL 直接对应。
 - 目录列表通过 `GET /api/list/{path}` JSON API 加载，前端使用 Tabulator。
 - 目录页、Markdown 页和表格页均可一键复制当前绝对路径。
-- 文件名点击规则：`.md` 打开 Markdown，`.tsv`/`.csv`/`.xlsx` 打开表格，其他文件直接下载。
+- 文件名点击规则：`.md` 打开 Markdown，`.xlsx` 打开电子表格查看器（`/xlsx`），`.tsv`/`.csv` 打开表格查看器（`/tsv`），其他文件直接下载。
 - list 与 Markdown 页面共用同一套面包屑组件，长路径可横向滚动。
 - 将文件拖拽或通过 API 上传到指定目录。
 - 下载原始文件。
 - 将 TSV、CSV、JSON Lines 等表格文件转换为 Excel。
 
-### 表格查看器
+### 电子表格查看器（`/xlsx`）
 
-- 支持 TSV、CSV、JSON Lines 和 XLSX。
-- 服务端分页，适合查看大型文件。
-- 按列和值搜索和筛选。
-- 隐藏或显示列。
-- 自动识别并格式化单元格中的 JSON。
-- 自动识别图片 URL 并渲染预览。
+- 专为 `.xlsx` 工作簿设计；目录页点击 `.xlsx` 或通过 `/tsv/{path}` 打开 `.xlsx` 默认跳转到 `/xlsx/{path}`（带 `?mode=tsv` 可切换回 Tabulator 表格视图）。
+- 支持底部多 Sheet 标签切换（带图表/图片数徽章，同步 URL `?sheet=` 参数）、合并单元格、冻结首行、列宽拖拽调整、基础样式（字体/颜色/背景/对齐/换行/超链接）。
+- 支持提取并渲染 Excel 原生图表（柱状图、水平条形图、折线图、饼图等，基于 Chart.js）。
+- 同时支持标准浮动图片（可切换显示/半透明/隐藏）与 WPS/Excel `DISPIMG` 单元格内嵌图片，点击任意图片可弹灯箱看大图。
+- 支持页内搜索高亮（Enter 跳转下一处）、顶部单元格完整内容预览与一键复制、按行分页加载及按文件 `(mtime, size)` 自动失效缓存。
+
+### 表格查看器（`/tsv`）
+
+- 支持 TSV、CSV、JSON Lines 和 XLSX（`?mode=tsv&sheet=...`）。
+- 缓存按 `(mtime, size)` 自动失效；TSV/CSV 默认以字符串保真读取，避免长整数 ID 丢精度或前导零被吞，排序时自动按数值/文本智能比较。
+- 支持当前页快速过滤与**全文件服务端搜索**（`q` 参数）、按列唯一值筛选（高频 Top 300 保护）、多列表头筛选以及分批加载翻页（上一批/下一批）。
+- 自动识别并渲染单元格中的 `http(s)://` 链接、图片 URL（带点击灯箱放大）和 JSON（可折叠美化），可一键开关。
+- 顶部提供单元格完整内容预览栏（支持一键复制、展开/格式化 JSON、直达链接），以及换行/紧凑行高切换。
+- 支持**列分布与数值统计**（非空率、唯一值、Top 10 高频值与占比、数值列 `min/p50/mean/p95/max`，点击高频值可直接筛选）。
+- 列选择器支持搜索列名及全选/全不选/前 10 列快捷操作；支持一键复制筛选结果（TSV）或导出筛选结果（CSV）。
 - 对列数不规则的 TSV/CSV 启用兼容模式，并显示提示。
-- 表格查看器基于 Tabulator，内置列宽拖拽、冻结首列、列显示和布局持久化。
-- 页面顶部提供当前表格文件绝对路径的一键复制按钮。
+- 基于 Tabulator，内置列宽拖拽、冻结首列、列显隐和布局持久化。
 
 ### Markdown 查看器
 
@@ -164,17 +172,20 @@ fp data.tsv
 
 - `GET /list/{path}`：浏览目录；如果是 `.md`、`.tsv`、`.csv` 或 `.xlsx` 文件则跳转预览，其他文件跳转下载。
 - `GET /api/list/{path}`：返回绝对路径、目录项、元数据、面包屑和文件默认打开/预览/下载 URL。
-- `GET /tsv/{path}`：Tabulator 表格查看器。
-  - `start`：起始行，默认 `0`。
-  - `length`：返回行数，默认 `1000`。
-  - `key` / `value`：按列名和值筛选。
+- `GET /xlsx/{path}`：电子表格查看器（专用于 `.xlsx`）。
+  - `sheet`：指定 Sheet 名称或索引。
+  - `row_start` / `row_limit`：分页起始行与每页行数（默认 `0` / `500`，`-1` 为全部）。
+  - `reload`：设为 `true` 强制刷新缓存。
+- `GET /tsv/{path}`：Tabulator 表格查看器（访问 `.xlsx` 默认 307 重定向至 `/xlsx/{path}`，传 `mode=tsv` 可显式打开 Tabulator 视图）。
+  - `start` / `length`：批次起始行与加载行数，默认 `0` / `1000`。
+  - `key` / `value`：按列名和精确值筛选。
+  - `q`：全文件服务端关键词搜索（大小写不敏感）。
+  - `sheet`：查看 `.xlsx` 时指定 Sheet 名称。
+  - `mode`：传 `tsv` 时对 `.xlsx` 跳过重定向直接进入 Tabulator 视图。
   - `names`：以逗号分隔的自定义列名。
   - `header`：是否将首行作为表头。
   - `delim`：字段分隔符，默认 `\t`；CSV 可传 `delim=,`。
-  - `json_cols`：需要格式化 JSON 的列。
-  - `json_link_cols`：需要渲染 JSON 链接的列。
-  - `image_cols`：需要渲染图片预览的列。
-  - `hide_cols`：默认隐藏的列。
+  - `json_cols` / `json_link_cols` / `image_cols` / `hide_cols`：显式指定 JSON、图片或默认隐藏列。
 - `GET /md/{path}`：渲染 Markdown 文件。
 - `GET /md/{path}?download=1`：下载包含交互能力的 HTML。
 - `GET /txt/{path}`：以纯文本查看文件。
@@ -186,16 +197,20 @@ fp data.tsv
 
 ### 工具接口
 
-- `GET /api/tsv/key/{path}`：获取指定列的唯一值。
+- `GET /api/tsv/key/{path}`：获取指定列的高频唯一值（默认最多返回 300 条）。
+- `GET /api/tsv/stats/{path}`：获取指定列的非空率、唯一值、Top N 频次分布与数值分位数统计。
+- `GET /api/xlsx/meta/{path}`：获取 `.xlsx` 工作簿元信息与 Sheet 列表。
+- `GET /api/xlsx/sheet/{path}`：获取 `.xlsx` 指定 Sheet 的分页单元格、样式、图表与浮动图元数据。
+- `GET /api/xlsx/image/{path}`：按图片 ID 读取提取出的浮动图或 `DISPIMG` 单元格图。
 - `GET /json_viewer`：打开独立的 JSON 格式化查看页面。
 
 ## 架构
 
-- 后端：Python、FastAPI、Pandas、Aiofiles。
+- 后端：Python、FastAPI、Pandas、OpenPyXL、Aiofiles。
 - 模板：Jinja2 和原生 HTML。
-- 表格交互：Tabulator。
+- 表格与图表交互：Tabulator、Chart.js。
 - Markdown：Python-Markdown、代码高亮、Mermaid、column-resizer。
-- 缓存：使用 `cachetools` 缓存已读取的 DataFrame，默认缓存 48 小时。
+- 缓存：使用 `cachetools` 按文件路径及 `(mtime, size)` 缓存已读取的数据，文件更新自动失效。
 
 ## 注意事项
 

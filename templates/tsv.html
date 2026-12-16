@@ -4,16 +4,21 @@
     <meta charset="utf-8">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>表格 {{name}}</title>
+    <title>表格 {{ name }}</title>
 
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/tabulator-tables@6.7.1/dist/css/tabulator.min.css">
     <style>
     :root {
-      --page-gutter: 20px;
-      --border: #d9dee4;
-      --text: #24292f;
-      --muted: #667085;
+      --page-gutter: 16px;
+      --border: #d0d7de;
+      --text: #1f2328;
+      --muted: #59636e;
       --accent: #1a56a0;
+      --bg: #f5f6f8;
+    }
+
+    * {
+      box-sizing: border-box;
     }
 
     html,
@@ -25,9 +30,9 @@
       margin: 0;
       padding: 0;
       overflow-x: hidden;
-      background: #f5f6f8;
+      background: var(--bg);
       color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
       font-size: 13px;
     }
 
@@ -40,8 +45,7 @@
     .page {
       width: 100%;
       max-width: 100%;
-      padding: 12px var(--page-gutter) 24px;
-      box-sizing: border-box;
+      padding: 10px var(--page-gutter) 20px;
     }
 
     .page-header {
@@ -50,28 +54,29 @@
       z-index: 50;
       display: flex;
       align-items: center;
-      gap: 12px;
-      padding: 10px 12px;
-      margin-bottom: 10px;
+      gap: 10px;
+      padding: 8px 12px;
+      margin-bottom: 8px;
       background: rgba(255, 255, 255, 0.97);
       border: 1px solid var(--border);
       border-radius: 7px;
-      box-shadow: 0 3px 12px rgba(0, 0, 0, 0.08);
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
       backdrop-filter: blur(8px);
+      flex-wrap: wrap;
     }
 
     .heading {
       display: flex;
-      flex: 1 1 360px;
+      flex: 1 1 260px;
       align-items: center;
       min-width: 0;
-      gap: 10px;
+      gap: 8px;
     }
 
     .heading-icon {
       flex: 0 0 auto;
       color: var(--accent);
-      font-size: 18px;
+      font-size: 17px;
     }
 
     .heading-main {
@@ -81,8 +86,8 @@
     .heading-title {
       overflow: hidden;
       margin: 0;
-      font-size: 19px;
-      line-height: 1.35;
+      font-size: 16px;
+      line-height: 1.3;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
@@ -104,130 +109,236 @@
     .button {
       display: inline-flex;
       align-items: center;
-      justify-content: center;
-      min-height: 32px;
-      padding: 6px 10px;
-      color: var(--text);
-      background: #fff;
-      border: 1px solid #c8ced6;
+      gap: 4px;
+      height: 29px;
+      padding: 0 9px;
+      border: 1px solid #cdd5df;
       border-radius: 5px;
-      box-sizing: border-box;
+      background: #fff;
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
       text-decoration: none;
       cursor: pointer;
+      white-space: nowrap;
     }
 
     .button:hover {
+      background: #f0f3f7;
+    }
+
+    .button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .button.active {
+      background: #e8f1fb;
+      border-color: #9dc0eb;
       color: var(--accent);
-      border-color: var(--accent);
     }
 
     .button.primary {
+      border-color: var(--accent);
+      background: var(--accent);
       color: #fff;
-      background: #1f7a4f;
-      border-color: #176640;
     }
 
     .button.primary:hover {
-      color: #fff;
-      background: #176640;
+      background: #144684;
     }
 
     .alert {
-      padding: 10px 12px;
-      margin-bottom: 10px;
-      color: #6b4e00;
-      background: #fff8db;
-      border: 1px solid #f0d36d;
+      padding: 8px 12px;
+      margin-bottom: 8px;
+      border: 1px solid #f0c36d;
       border-radius: 6px;
+      background: #fff8e1;
+      color: #7c4d03;
+      font-size: 12px;
     }
 
     .toolbar {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      justify-content: space-between;
-      gap: 10px 16px;
-      padding: 9px 12px;
-      margin-bottom: 10px;
-      background: #fff;
+      gap: 8px 12px;
+      padding: 8px 12px;
+      margin-bottom: 8px;
       border: 1px solid var(--border);
       border-radius: 7px;
+      background: #fff;
     }
 
     .toolbar-group {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
+      flex-wrap: wrap;
     }
 
     .toolbar label {
       color: var(--muted);
-      font-weight: 600;
+      font-size: 12px;
+      white-space: nowrap;
     }
 
     .control {
-      height: 30px;
-      padding: 4px 8px;
-      color: var(--text);
+      height: 29px;
+      padding: 0 8px;
+      border: 1px solid #cdd5df;
+      border-radius: 5px;
       background: #fff;
-      border: 1px solid #c8ced6;
+      color: var(--text);
+      font-size: 12px;
+    }
+
+    .formulabar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      margin-bottom: 8px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: #fff;
+      font-size: 12px;
+    }
+
+    .cell-ref {
+      flex: 0 0 auto;
+      max-width: 200px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-weight: 600;
+      color: var(--accent);
+      background: #f0f4f9;
+      border: 1px solid #d4dfee;
       border-radius: 4px;
-      box-sizing: border-box;
+      padding: 2px 7px;
     }
 
-    #key {
-      max-width: 150px;
+    .cell-val {
+      flex: 1;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--text);
     }
 
-    #value {
-      width: min(220px, 32vw);
+    .cell-val.expanded {
+      white-space: pre-wrap;
+      word-break: break-all;
+      max-height: 220px;
+      overflow: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      background: #f8fafc;
+      padding: 6px 8px;
+      border-radius: 4px;
     }
 
     .status-bar {
       display: flex;
-      align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      margin: 0 2px 6px;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 6px;
       color: var(--muted);
       font-size: 12px;
+      flex-wrap: wrap;
     }
 
     #tsv-table {
       width: 100%;
-      min-height: 320px;
+      max-width: 100%;
       border: 1px solid var(--border);
       border-radius: 7px;
-      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.07);
+      background: #fff;
+      overflow: hidden;
     }
 
     .tabulator {
-      background: #fff;
       border: 0;
+      background: #fff;
       font-size: 13px;
     }
 
     .tabulator .tabulator-header {
-      color: #344054;
-      background: #f8f9fa;
-      border-bottom: 1px solid #cfd5dc;
+      border-bottom: 1px solid var(--border);
+      background: #f6f8fa;
+      color: var(--text);
     }
 
     .tabulator .tabulator-header .tabulator-col {
-      background: #f8f9fa;
+      background: #f6f8fa;
+      border-right: 1px solid #e4e7ec;
     }
 
-    .tabulator .tabulator-header .tabulator-col.tabulator-frozen {
-      background: #f1f5f9;
+    .tabulator .tabulator-header .tabulator-col-title {
+      font-weight: 600;
     }
 
-    .tabulator .tabulator-row:hover {
-      background: #f4f8ff;
+    .tabulator .tabulator-header .tabulator-header-filter input {
+      width: 100%;
+      padding: 2px 5px;
+      border: 1px solid #d0d7de;
+      border-radius: 4px;
+      font-size: 11px;
     }
 
-    .tabulator .tabulator-cell {
-      padding: 7px 8px;
+    .tabulator-row {
+      border-bottom: 1px solid #eef1f4;
+    }
+
+    .tabulator-row.tabulator-row-even {
+      background: #fafbfc;
+    }
+
+    .tabulator-row .tabulator-cell {
+      padding: 6px 9px;
+      border-right: 1px solid #eef1f4;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    body.wrap-cells .tabulator-row .tabulator-cell {
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    body.compact-rows .tabulator-row .tabulator-cell {
+      padding: 3px 7px;
+      font-size: 12px;
+    }
+
+    .tabulator-row .tabulator-cell.cell-selected {
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+    }
+
+    .tabulator-row .tabulator-cell.tabulator-frozen {
+      background: inherit;
+      border-right: 2px solid #d0d7de;
+    }
+
+    .tabulator-row .tabulator-cell a {
+      color: #0969da;
+      text-decoration: underline;
+    }
+
+    .tabulator .tabulator-footer {
+      border-top: 1px solid var(--border);
+      background: #f6f8fa;
+      color: var(--muted);
+      font-weight: 500;
+    }
+
+    .json-cell {
+      max-width: 100%;
+      white-space: normal;
     }
 
     .json-cell summary {
@@ -237,125 +348,228 @@
     }
 
     .json-cell pre {
-      max-width: 480px;
       max-height: 220px;
-      margin: 6px 0 0;
-      padding: 8px;
       overflow: auto;
-      white-space: pre-wrap;
-      word-break: break-word;
-      background: #f6f8fa;
-      border: 1px solid #d8dee4;
-      border-radius: 4px;
+      margin: 5px 0 0;
+      padding: 7px;
+      border: 1px solid #e4e7ec;
+      border-radius: 5px;
+      background: #f8fafc;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11px;
+      line-height: 1.45;
     }
 
     .image-cell img {
       display: block;
-      width: auto;
-      height: 88px;
-      max-width: 180px;
+      max-width: 120px;
+      max-height: 64px;
+      border-radius: 4px;
+      cursor: zoom-in;
       object-fit: contain;
     }
 
     .column-picker {
       position: fixed;
       top: 64px;
-      right: var(--page-gutter);
-      z-index: 200;
+      right: 18px;
+      z-index: 90;
       display: none;
-      width: min(300px, calc(100vw - 32px));
-      max-height: min(65vh, 520px);
-      overflow: auto;
+      width: 310px;
+      max-height: min(74vh, 520px);
+      overflow: hidden;
+      flex-direction: column;
+      border: 1px solid var(--border);
+      border-radius: 8px;
       background: #fff;
-      border: 1px solid #c8ced6;
-      border-radius: 7px;
-      box-shadow: 0 10px 35px rgba(0, 0, 0, 0.18);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.16);
     }
 
     .column-picker.open {
-      display: block;
+      display: flex;
     }
 
     .column-picker-head {
-      position: sticky;
-      top: 0;
-      z-index: 1;
       display: flex;
-      align-items: center;
       justify-content: space-between;
-      padding: 9px 10px;
-      background: #f8f9fa;
+      align-items: center;
+      padding: 8px 10px;
       border-bottom: 1px solid var(--border);
       font-weight: 600;
     }
 
+    .column-picker-tools {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px 10px;
+      border-bottom: 1px solid #eef1f4;
+      background: #fafbfc;
+    }
+
+    .column-picker-btns {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
     .column-picker-list {
+      overflow: auto;
       padding: 6px 10px 10px;
     }
 
-    .column-picker label {
+    .column-picker-list label {
       display: flex;
       align-items: center;
       gap: 7px;
-      padding: 5px 2px;
+      padding: 4px 2px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 200;
+      background: rgba(0, 0, 0, 0.45);
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .stats-modal {
+      width: min(560px, 95vw);
+      max-height: 85vh;
+      display: flex;
+      flex-direction: column;
+      background: #fff;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.22);
+      overflow: hidden;
+    }
+
+    .stats-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      background: #f6f8fa;
+      font-weight: 600;
+    }
+
+    .stats-body {
+      padding: 14px;
+      overflow: auto;
+      font-size: 12px;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .stat-card {
+      padding: 8px 10px;
+      border: 1px solid #e4e7ec;
+      border-radius: 6px;
+      background: #f8fafc;
+    }
+
+    .stat-label {
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .stat-num {
+      margin-top: 2px;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .freq-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .freq-row {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      padding: 5px 8px;
+      border: 1px solid #eef1f4;
+      border-radius: 5px;
       cursor: pointer;
     }
 
-    .column-picker input {
-      margin: 0;
+    .freq-row:hover {
+      background: #f0f6ff;
+      border-color: #b6d2f5;
     }
 
-    @media (max-width: 767px) {
-      :root {
-        --page-gutter: 8px;
-      }
+    .freq-top {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+    }
 
-      .page {
-        padding-top: 8px;
-      }
+    .freq-val {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-weight: 500;
+    }
 
-      .page-header {
-        align-items: flex-start;
-        gap: 8px;
-        padding: 8px;
-      }
+    .freq-cnt {
+      color: var(--muted);
+      white-space: nowrap;
+    }
 
-      .heading-title {
-        font-size: 17px;
-      }
+    .freq-bar-bg {
+      height: 5px;
+      background: #eef1f4;
+      border-radius: 999px;
+      overflow: hidden;
+    }
 
-      .heading-meta,
+    .freq-bar {
+      height: 100%;
+      background: var(--accent);
+      border-radius: 999px;
+    }
+
+    .lightbox {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.8);
+      z-index: 999;
+      align-items: center;
+      justify-content: center;
+      cursor: zoom-out;
+    }
+
+    .lightbox img {
+      max-width: 92vw;
+      max-height: 92vh;
+      border-radius: 6px;
+      box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+      background: #fff;
+    }
+
+    @media (max-width: 900px) {
       .button-label {
         display: none;
-      }
-
-      .button {
-        padding: 6px 8px;
-      }
-
-      .toolbar {
-        align-items: stretch;
-        padding: 8px;
-      }
-
-      .toolbar-group {
-        width: 100%;
-      }
-
-      #key {
-        max-width: 120px;
-      }
-
-      #value {
-        flex: 1 1 150px;
-      }
-
-      #tsv-table {
-        min-height: 260px;
-      }
-
-      .column-picker {
-        top: 58px;
       }
     }
     </style>
@@ -372,31 +586,40 @@
         <div class="heading">
           <span class="heading-icon">▦</span>
           <div class="heading-main">
-            <h1 class="heading-title" title="{{name}}">{{name}}</h1>
-            <div class="heading-meta">
-              共 {{recordsTotal}} 条，本次加载 {{ length if length > 0 else '全部' }} 条 · Tabulator
+            <h1 class="heading-title" title="{{ name }}">{{ name }}</h1>
+            <div class="heading-meta" id="heading-meta">
+              共 {{ recordsTotal }} 条 · Tabulator
             </div>
           </div>
         </div>
         <div class="actions">
-          <a class="button" href="/list/{{parent_path}}" title="打开所在文件夹">
-            <span>📁</span><span class="button-label">打开文件夹</span>
+          <a class="button" href="{{ parent_url }}" title="打开所在文件夹">
+            <span>📁</span><span class="button-label">文件夹</span>
           </a>
           <button class="button copy-path-button" type="button" data-copy-path="{{ copy_path }}" title="{{ copy_path }}">
             <span>⧉</span><span class="button-label">复制路径</span>
           </button>
-          <a class="button" href="?{{ request.url.query }}&reload=true" title="从磁盘重新加载">
+          <button class="button" type="button" id="reload-btn" title="从磁盘重新加载">
             <span>↻</span>
-          </a>
+          </button>
           <button class="button" type="button" id="column-picker-button" title="选择显示列">
             <span>☷</span><span class="button-label">列显示</span>
+          </button>
+          <button class="button" type="button" id="stats-btn" title="查看列分布与数值统计">
+            <span>📊</span><span class="button-label">列统计</span>
+          </button>
+          <button class="button" type="button" id="copy-filtered-btn" title="复制当前筛选结果（TSV 格式）">
+            <span>📋</span><span class="button-label">复制筛选</span>
+          </button>
+          <button class="button" type="button" id="export-filtered-btn" title="导出当前筛选结果为 CSV">
+            <span>⤓</span><span class="button-label">导出筛选</span>
           </button>
           {% if is_xlsx and xlsx_url %}
           <a class="button" href="{{ xlsx_url }}" title="切换到电子表格视图（支持多 Sheet、图表与图片）">
             <span>⊞</span><span class="button-label">电子表格视图</span>
           </a>
           {% endif %}
-          <a class="button primary" href="/excel/{{path}}?{{ request.url.query }}" target="_blank" title="导出 Excel">
+          <a class="button primary" href="{{ excel_url }}?{{ request.url.query }}" target="_blank" title="导出完整 Excel">
             <span>⇩</span><span class="button-label">导出 Excel</span>
           </a>
         </div>
@@ -404,43 +627,75 @@
 
       <section class="toolbar">
         <div class="toolbar-group">
-          <label for="search">全文检索</label>
-          <input class="control" type="search" id="search" placeholder="过滤当前加载的数据…">
+          <label for="search">检索</label>
+          <input class="control" type="search" id="search" placeholder="输入关键词…" style="width:170px;">
+          <select class="control" id="search-scope" title="检索范围">
+            <option value="local" selected>当前已加载</option>
+            <option value="server">全文件(服务端)</option>
+          </select>
         </div>
+
         <div class="toolbar-group">
           <label for="key">筛选列</label>
-          <select class="control" id="key">
+          <select class="control" id="key" style="max-width:150px;">
             <option value="">全部</option>
             {% for column in columns %}
-            <option value="{{column}}">{{column}}</option>
+            <option value="{{ column }}">{{ column }}</option>
             {% endfor %}
           </select>
-          <input class="control" list="key-values" id="value" placeholder="输入或选择值…">
+          <input class="control" list="key-values" id="value" placeholder="精确值（Enter 应用）…" style="width:150px;">
           <datalist id="key-values"></datalist>
+          <button class="button" type="button" id="apply-key-filter">应用</button>
+          <button class="button" type="button" id="clear-filter-btn">清除</button>
         </div>
+
         <div class="toolbar-group">
-          <label for="load-length">加载条数</label>
+          <label for="load-length">批次</label>
           <select class="control" id="load-length">
-            <option value="500" selected>500</option>
+            <option value="500">500</option>
             <option value="1000">1,000</option>
             <option value="5000">5,000</option>
             <option value="10000">10,000</option>
             <option value="-1">全部</option>
           </select>
-          <button class="button" type="button" id="apply-key-filter">应用</button>
+          <button class="button" type="button" id="prev-batch" disabled title="上一批数据">◀</button>
+          <button class="button" type="button" id="next-batch" disabled title="下一批数据">▶</button>
+        </div>
+
+        <div class="toolbar-group">
+          <button class="button active" type="button" id="toggle-auto-detect" title="自动识别 URL 链接、图片与 JSON">自动识别</button>
+          <button class="button" type="button" id="toggle-header-filter" title="在每列表头显示筛选输入框">表头筛选</button>
+          <button class="button" type="button" id="toggle-wrap" title="切换单行省略 / 自动换行">换行</button>
+          <button class="button" type="button" id="toggle-compact" title="切换紧凑行高">紧凑</button>
           <button class="button" type="button" id="reset-layout" title="清除保存的列宽、列可见性和排序">重置布局</button>
         </div>
       </section>
 
+      <div class="formulabar">
+        <span class="cell-ref" id="cell-ref">-</span>
+        <div class="cell-val" id="cell-val">点击任意单元格查看完整内容；可自动识别 URL / 图片灯箱 / JSON</div>
+        <button class="button" type="button" id="expand-cell-btn" style="display:none;">展开/格式化</button>
+        <a class="button" id="open-cell-link" href="#" target="_blank" rel="noopener" style="display:none;">打开链接 ↗</a>
+        <button class="button" type="button" id="copy-cell-btn">复制</button>
+      </div>
+
       <div class="status-bar">
         <span id="table-status">正在加载…</span>
-        <span>拖动表头边缘调整列宽；宽表在网格内部横向滚动。</span>
+        <span>拖动表头边缘调整列宽；点击单元格在上方预览并复制完整值。</span>
       </div>
 
       <div class="column-picker" id="column-picker">
         <div class="column-picker-head">
-          <span>显示列</span>
+          <span>显示列（共 {{ columns | length }} 列）</span>
           <button class="button" type="button" id="column-picker-close">关闭</button>
+        </div>
+        <div class="column-picker-tools">
+          <input class="control" type="search" id="column-picker-search" placeholder="搜索列名…">
+          <div class="column-picker-btns">
+            <button class="button" type="button" id="cols-all">全选</button>
+            <button class="button" type="button" id="cols-none">全不选</button>
+            <button class="button" type="button" id="cols-top10">前 10 列</button>
+          </div>
         </div>
         <div class="column-picker-list" id="column-picker-list"></div>
       </div>
@@ -448,22 +703,56 @@
       <div id="tsv-table"></div>
     </main>
 
+    <div class="modal-backdrop" id="stats-backdrop">
+      <div class="stats-modal" role="dialog" aria-label="列统计">
+        <div class="stats-head">
+          <span>📊 列分布统计</span>
+          <select class="control" id="stats-col-select" style="flex:1;max-width:260px;">
+            {% for column in columns %}
+            <option value="{{ column }}">{{ column }}</option>
+            {% endfor %}
+          </select>
+          <button class="button" type="button" id="stats-close" style="margin-left:auto;">关闭</button>
+        </div>
+        <div class="stats-body" id="stats-body">请选择列查看统计…</div>
+      </div>
+    </div>
+
+    <div class="lightbox" id="lightbox" onclick="this.style.display='none'">
+      <img id="lightbox-img" src="" alt="">
+    </div>
+
     <script src="https://cdn.jsdelivr.net/npm/tabulator-tables@6.7.1/dist/js/tabulator.min.js"></script>
     <script>
     (function() {
       "use strict";
 
+      var encodedPath = {{ encoded_path | tojson }};
       var rawColumns = {{ columns | tojson }};
       var jsonColumns = {{ json_cols | tojson }};
       var jsonLinkColumns = {{ json_link_cols | tojson }};
       var imageColumns = {{ image_cols | tojson }};
       var hiddenColumns = {{ hide_cols | tojson }};
-      var extraParams = "{{ extra_params | safe }}";
-      var start = {{ start if start is not none else 0 }};
+      var extraParams = {{ extra_params | tojson }};
+      var batchStart = {{ start if start is not none else 0 }};
       var requestedLength = {{ length if length is not none else 1000 }};
+      var totalRecords = {{ recordsTotal }};
+      var filteredRecords = totalRecords;
+
+      var autoDetect = true;
+      var headerFilterEnabled = false;
+      var selectedCellEl = null;
+      var selectedRawValue = "";
+      var serverSearchTimer = null;
+
       var currentPageQuery = new URLSearchParams(window.location.search);
       document.getElementById("key").value = currentPageQuery.get("key") || "";
       document.getElementById("value").value = currentPageQuery.get("value") || "";
+      if (currentPageQuery.get("q")) {
+        document.getElementById("search").value = currentPageQuery.get("q");
+        document.getElementById("search-scope").value = "server";
+      }
+
       var lengthSelect = document.getElementById("load-length");
       if (Array.from(lengthSelect.options).some(function(option) {
         return option.value === String(requestedLength);
@@ -476,20 +765,57 @@
         return Number.isFinite(selected) ? selected : 1000;
       }
 
-      function apiUrl() {
-        var params = new URLSearchParams(currentPageQuery.toString());
-        params.set("start", String(start));
-        params.set("length", String(selectedLoadLength()));
+      function apiUrl(forceReload) {
+        var params = new URLSearchParams();
         var extra = new URLSearchParams(extraParams.replace(/^&/, ""));
-        extra.forEach(function(value, key) { params.set(key, value); });
-        return "/api/tsv/{{path}}?" + params.toString();
+        extra.forEach(function(v, k) { params.set(k, v); });
+        params.set("start", String(batchStart));
+        params.set("length", String(selectedLoadLength()));
+
+        var keyVal = document.getElementById("key").value;
+        var filterVal = document.getElementById("value").value;
+        if (keyVal && filterVal !== "") {
+          params.set("key", keyVal);
+          params.set("value", filterVal);
+        }
+        if (document.getElementById("search-scope").value === "server") {
+          var qVal = document.getElementById("search").value.trim();
+          if (qVal) params.set("q", qVal);
+        }
+        if (forceReload) params.set("reload", "true");
+        return "/api/tsv/" + encodedPath + "?" + params.toString();
+      }
+
+      function openLightbox(src) {
+        document.getElementById("lightbox-img").src = src;
+        document.getElementById("lightbox").style.display = "flex";
+      }
+
+      function isHttpUrl(str) {
+        return /^https?:\/\/\S+$/i.test(str);
+      }
+
+      function isImageUrl(str) {
+        if (!isHttpUrl(str)) return false;
+        return /\.(png|jpe?g|gif|webp|bmp|svg|avif)(\?.*)?$/i.test(str);
+      }
+
+      function tryParseJson(str) {
+        if (typeof str !== "string") return null;
+        var t = str.trim();
+        if ((t.startsWith("{") && t.endsWith("}")) || (t.startsWith("[") && t.endsWith("]"))) {
+          try {
+            return JSON.parse(t);
+          } catch (_e) {
+            return null;
+          }
+        }
+        return null;
       }
 
       function jsonCellFormatter(cell) {
         var value = cell.getValue();
-        if (value === null || value === undefined || value === "") {
-          return "";
-        }
+        if (value === null || value === undefined || value === "") return "";
         var details = document.createElement("details");
         details.className = "json-cell";
         var summary = document.createElement("summary");
@@ -508,9 +834,7 @@
 
       function jsonLinkFormatter(cell) {
         var value = cell.getValue();
-        if (value === null || value === undefined || value === "") {
-          return "";
-        }
+        if (value === null || value === undefined || value === "") return "";
         var link = document.createElement("a");
         link.href = "/json_viewer?content=" + encodeURIComponent(value);
         link.target = "_blank";
@@ -521,45 +845,95 @@
 
       function imageFormatter(cell) {
         var value = cell.getValue();
-        if (!value) {
-          return "";
-        }
+        if (!value) return "";
         var wrapper = document.createElement("div");
         wrapper.className = "image-cell";
         var image = document.createElement("img");
-        image.src = value;
+        image.src = String(value).trim();
         image.alt = "";
         image.loading = "lazy";
+        image.onclick = function(ev) {
+          ev.stopPropagation();
+          openLightbox(image.src);
+        };
         wrapper.appendChild(image);
         return wrapper;
       }
 
-      var columns = rawColumns.map(function(name, index) {
-        var definition = {
-          title: name,
-          field: name,
-          resizable: true,
-          minWidth: 88,
-          maxWidth: 800,
-          widthGrow: 1,
-          visible: hiddenColumns.indexOf(index) === -1,
-          frozen: index === 0,
-          headerTooltip: name
-        };
-        if (jsonLinkColumns.indexOf(index) !== -1) {
-          definition.formatter = jsonLinkFormatter;
-          definition.minWidth = 120;
-        } else if (jsonColumns.indexOf(index) !== -1) {
-          definition.formatter = jsonCellFormatter;
-          definition.minWidth = 260;
-          definition.variableHeight = true;
-        } else if (imageColumns.indexOf(index) !== -1) {
-          definition.formatter = imageFormatter;
-          definition.minWidth = 120;
-          definition.variableHeight = true;
+      function smartCellFormatter(cell) {
+        var value = cell.getValue();
+        if (value === null || value === undefined || value === "") return "";
+        var str = String(value);
+        if (!autoDetect) return str;
+        var trimmed = str.trim();
+        if (isImageUrl(trimmed)) {
+          return imageFormatter(cell);
         }
-        return definition;
-      });
+        if (isHttpUrl(trimmed)) {
+          var a = document.createElement("a");
+          a.href = trimmed;
+          a.target = "_blank";
+          a.rel = "noopener";
+          a.textContent = trimmed;
+          a.onclick = function(ev) { ev.stopPropagation(); };
+          return a;
+        }
+        var parsed = tryParseJson(trimmed);
+        if (parsed !== null) {
+          return jsonCellFormatter(cell);
+        }
+        return str;
+      }
+
+      function smartSorter(a, b) {
+        var sa = a === null || a === undefined ? "" : String(a).trim();
+        var sb = b === null || b === undefined ? "" : String(b).trim();
+        if (sa === sb) return 0;
+        if (sa === "") return -1;
+        if (sb === "") return 1;
+        var na = Number(sa);
+        var nb = Number(sb);
+        if (!Number.isNaN(na) && !Number.isNaN(nb) && sa.length < 16 && sb.length < 16) {
+          return na - nb;
+        }
+        return sa.localeCompare(sb, "zh-CN");
+      }
+
+      function buildColumnDefs() {
+        return rawColumns.map(function(name, index) {
+          var definition = {
+            title: name,
+            field: name,
+            resizable: true,
+            minWidth: 88,
+            maxWidth: 800,
+            widthGrow: 1,
+            visible: hiddenColumns.indexOf(index) === -1,
+            frozen: index === 0,
+            headerTooltip: name,
+            sorter: smartSorter
+          };
+          if (headerFilterEnabled) {
+            definition.headerFilter = "input";
+            definition.headerFilterPlaceholder = "筛选…";
+          }
+          if (jsonLinkColumns.indexOf(index) !== -1) {
+            definition.formatter = jsonLinkFormatter;
+            definition.minWidth = 120;
+          } else if (jsonColumns.indexOf(index) !== -1) {
+            definition.formatter = jsonCellFormatter;
+            definition.minWidth = 260;
+            definition.variableHeight = true;
+          } else if (imageColumns.indexOf(index) !== -1) {
+            definition.formatter = imageFormatter;
+            definition.minWidth = 120;
+            definition.variableHeight = true;
+          } else {
+            definition.formatter = smartCellFormatter;
+          }
+          return definition;
+        });
+      }
 
       var persistenceID = "fserver.tsv:" + window.location.pathname + ":" +
         rawColumns.join("|").split("").reduce(function(hash, char) {
@@ -567,11 +941,14 @@
         }, 0);
 
       var table = new Tabulator("#tsv-table", {
-        maxHeight: "calc(100vh - 250px)",
+        maxHeight: "calc(100vh - 275px)",
         minHeight: 320,
-        columns: columns,
-        ajaxURL: apiUrl(),
+        columns: buildColumnDefs(),
+        ajaxURL: apiUrl(false),
         ajaxResponse: function(_url, _params, response) {
+          totalRecords = response.recordsTotal ?? totalRecords;
+          filteredRecords = response.recordsFiltered ?? (response.data ? response.data.length : 0);
+          updateBatchButtons(response.data ? response.data.length : 0);
           return response.data || [];
         },
         layout: "fitDataStretch",
@@ -581,10 +958,7 @@
         locale: "zh-cn",
         langs: {
           "zh-cn": {
-            data: {
-              loading: "正在加载",
-              error: "加载失败"
-            },
+            data: { loading: "正在加载", error: "加载失败" },
             pagination: {
               page_size: "每页",
               page_title: "页码",
@@ -597,12 +971,7 @@
               next: "下一页",
               next_title: "下一页",
               all: "全部",
-              counter: {
-                showing: "显示",
-                of: "共",
-                rows: "行",
-                pages: "页"
-              }
+              counter: { showing: "显示", of: "共", rows: "行", pages: "页" }
             }
           }
         },
@@ -621,16 +990,91 @@
         }
       });
 
-      table.on("dataLoaded", function(data) {
-        document.getElementById("table-status").textContent =
-          "已加载 " + data.length + " 条；文件共 {{recordsTotal}} 条";
-      });
+      function updateBatchButtons(loadedCount) {
+        var len = selectedLoadLength();
+        var fromRow = loadedCount > 0 ? (batchStart + 1) : 0;
+        var toRow = batchStart + loadedCount;
+        document.getElementById("prev-batch").disabled = batchStart <= 0 || len <= 0;
+        document.getElementById("next-batch").disabled = len <= 0 || toRow >= filteredRecords;
+        var summary = "已加载第 " + fromRow + "-" + toRow + " 条（匹配 " + filteredRecords + " 条 / 文件共 " + totalRecords + " 条）";
+        document.getElementById("table-status").textContent = summary;
+        document.getElementById("heading-meta").textContent = summary + " · Tabulator";
+      }
 
       table.on("dataLoadError", function(error) {
-        document.getElementById("table-status").textContent = "加载失败：" + error.message;
+        document.getElementById("table-status").textContent = "加载失败：" + (error && error.message ? error.message : String(error));
       });
 
-      function reconcileSearch() {
+      table.on("cellClick", function(_e, cell) {
+        if (selectedCellEl) selectedCellEl.classList.remove("cell-selected");
+        selectedCellEl = cell.getElement();
+        selectedCellEl.classList.add("cell-selected");
+
+        var field = cell.getField();
+        var rowPos = cell.getRow().getPosition(true) || 0;
+        var val = cell.getValue();
+        selectedRawValue = val === null || val === undefined ? "" : String(val);
+
+        document.getElementById("cell-ref").textContent = "第 " + (batchStart + rowPos) + " 行 · " + field;
+        var valEl = document.getElementById("cell-val");
+        valEl.classList.remove("expanded");
+        valEl.textContent = selectedRawValue;
+
+        var expandBtn = document.getElementById("expand-cell-btn");
+        var parsedJson = tryParseJson(selectedRawValue);
+        expandBtn.style.display = (selectedRawValue.length > 80 || selectedRawValue.indexOf("\n") !== -1 || parsedJson !== null) ? "inline-flex" : "none";
+
+        var openLink = document.getElementById("open-cell-link");
+        if (isHttpUrl(selectedRawValue.trim())) {
+          openLink.href = selectedRawValue.trim();
+          openLink.style.display = "inline-flex";
+        } else {
+          openLink.style.display = "none";
+        }
+      });
+
+      document.getElementById("expand-cell-btn").addEventListener("click", function() {
+        var valEl = document.getElementById("cell-val");
+        if (valEl.classList.contains("expanded")) {
+          valEl.classList.remove("expanded");
+          valEl.textContent = selectedRawValue;
+          return;
+        }
+        var parsed = tryParseJson(selectedRawValue);
+        valEl.textContent = parsed !== null ? JSON.stringify(parsed, null, 2) : selectedRawValue;
+        valEl.classList.add("expanded");
+      });
+
+      function copyText(text, btn, defaultLabel) {
+        var finish = function() {
+          if (!btn) return;
+          var old = defaultLabel || btn.textContent;
+          btn.textContent = "✓ 已复制";
+          window.setTimeout(function() { btn.textContent = old; }, 1200);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(finish);
+        } else {
+          var ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.cssText = "position:fixed;left:-9999px;top:0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+          finish();
+        }
+      }
+
+      document.getElementById("copy-cell-btn").addEventListener("click", function(e) {
+        copyText(selectedRawValue, e.currentTarget, "复制");
+      });
+
+      function reconcileLocalSearch() {
+        if (document.getElementById("search-scope").value !== "local") {
+          table.clearFilter();
+          return;
+        }
         var query = document.getElementById("search").value.trim().toLowerCase();
         if (!query) {
           table.clearFilter();
@@ -639,28 +1083,59 @@
         table.setFilter(function(row) {
           return rawColumns.some(function(name) {
             var value = row[name];
-            if (value === null || value === undefined) {
-              return false;
-            }
+            if (value === null || value === undefined) return false;
             return String(value).toLowerCase().indexOf(query) !== -1;
           });
         });
       }
 
-      document.getElementById("search").addEventListener("input", reconcileSearch);
+      function reloadData(forceReload) {
+        table.setData(apiUrl(Boolean(forceReload))).then(function() {
+          reconcileLocalSearch();
+        });
+      }
+
+      document.getElementById("search").addEventListener("input", function() {
+        if (document.getElementById("search-scope").value === "local") {
+          reconcileLocalSearch();
+        } else {
+          window.clearTimeout(serverSearchTimer);
+          serverSearchTimer = window.setTimeout(function() {
+            batchStart = 0;
+            reloadData(false);
+          }, 350);
+        }
+      });
+
+      document.getElementById("search").addEventListener("keydown", function(e) {
+        if (e.key === "Enter" && document.getElementById("search-scope").value === "server") {
+          window.clearTimeout(serverSearchTimer);
+          batchStart = 0;
+          reloadData(false);
+        }
+      });
+
+      document.getElementById("search-scope").addEventListener("change", function() {
+        batchStart = 0;
+        if (this.value === "local") {
+          reloadData(false);
+        } else {
+          table.clearFilter();
+          reloadData(false);
+        }
+      });
 
       document.getElementById("key").addEventListener("change", function() {
         var key = this.value;
         var datalist = document.getElementById("key-values");
         datalist.innerHTML = "";
-        if (!key) {
-          return;
-        }
+        if (!key) return;
         var extra = new URLSearchParams(extraParams.replace(/^&/, ""));
         extra.set("key", key);
-        fetch("/api/tsv/key/{{path}}?" + extra.toString())
+        fetch("/api/tsv/key/" + encodedPath + "?" + extra.toString())
           .then(function(response) { return response.json(); })
           .then(function(values) {
+            if (!Array.isArray(values)) return;
             values.forEach(function(value) {
               var option = document.createElement("option");
               option.value = String(value);
@@ -669,17 +1144,79 @@
           });
       });
 
-      function reloadData() {
-        table.setData(apiUrl()).then(function() {
-          reconcileSearch();
-        });
+      function applyKeyFilter() {
+        batchStart = 0;
+        reloadData(false);
       }
 
-      document.getElementById("load-length").addEventListener("change", reloadData);
-      document.getElementById("apply-key-filter").addEventListener("click", function() {
-        currentPageQuery.set("key", document.getElementById("key").value);
-        currentPageQuery.set("value", document.getElementById("value").value);
-        reloadData();
+      document.getElementById("apply-key-filter").addEventListener("click", applyKeyFilter);
+      document.getElementById("value").addEventListener("keydown", function(e) {
+        if (e.key === "Enter") applyKeyFilter();
+      });
+
+      document.getElementById("clear-filter-btn").addEventListener("click", function() {
+        document.getElementById("key").value = "";
+        document.getElementById("value").value = "";
+        document.getElementById("search").value = "";
+        table.clearHeaderFilter();
+        table.clearFilter();
+        batchStart = 0;
+        reloadData(false);
+      });
+
+      document.getElementById("load-length").addEventListener("change", function() {
+        batchStart = 0;
+        reloadData(false);
+      });
+
+      document.getElementById("prev-batch").addEventListener("click", function() {
+        var len = selectedLoadLength();
+        if (len <= 0) return;
+        batchStart = Math.max(0, batchStart - len);
+        reloadData(false);
+      });
+
+      document.getElementById("next-batch").addEventListener("click", function() {
+        var len = selectedLoadLength();
+        if (len <= 0) return;
+        if (batchStart + len < filteredRecords) {
+          batchStart += len;
+          reloadData(false);
+        }
+      });
+
+      document.getElementById("reload-btn").addEventListener("click", function() {
+        reloadData(true);
+      });
+
+      document.getElementById("toggle-auto-detect").addEventListener("click", function(e) {
+        autoDetect = !autoDetect;
+        e.currentTarget.classList.toggle("active", autoDetect);
+        table.redraw(true);
+      });
+
+      document.getElementById("toggle-header-filter").addEventListener("click", function(e) {
+        headerFilterEnabled = !headerFilterEnabled;
+        e.currentTarget.classList.toggle("active", headerFilterEnabled);
+        var visibleMap = {};
+        table.getColumns().forEach(function(col) { visibleMap[col.getField()] = col.isVisible(); });
+        var defs = buildColumnDefs().map(function(d) {
+          if (d.field in visibleMap) d.visible = visibleMap[d.field];
+          return d;
+        });
+        table.setColumns(defs);
+      });
+
+      document.getElementById("toggle-wrap").addEventListener("click", function(e) {
+        var on = document.body.classList.toggle("wrap-cells");
+        e.currentTarget.classList.toggle("active", on);
+        table.redraw(true);
+      });
+
+      document.getElementById("toggle-compact").addEventListener("click", function(e) {
+        var on = document.body.classList.toggle("compact-rows");
+        e.currentTarget.classList.toggle("active", on);
+        table.redraw(true);
       });
 
       document.getElementById("reset-layout").addEventListener("click", function() {
@@ -689,72 +1226,210 @@
         window.location.reload();
       });
 
-      var copyButton = document.querySelector(".copy-path-button");
-      copyButton.addEventListener("click", function() {
-        var value = copyButton.getAttribute("data-copy-path");
-        var label = copyButton.querySelector(".button-label");
-        var originalTitle = copyButton.title;
-        var done = function() {
-          label.textContent = "已复制";
-          copyButton.title = "已复制";
-          window.setTimeout(function() {
-            label.textContent = "复制路径";
-            copyButton.title = originalTitle;
-          }, 1400);
-        };
-        var fallback = function() {
-          var textarea = document.createElement("textarea");
-          textarea.value = value;
-          textarea.style.cssText = "position:fixed;left:-9999px;top:0";
-          document.body.appendChild(textarea);
-          textarea.select();
-          document.execCommand("copy");
-          textarea.remove();
-          done();
-        };
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(value).then(done, fallback);
-        } else {
-          fallback();
-        }
+      function getVisibleFields() {
+        return table.getColumns()
+          .filter(function(c) { return c.isVisible(); })
+          .map(function(c) { return c.getField(); });
+      }
+
+      document.getElementById("copy-filtered-btn").addEventListener("click", function(e) {
+        var fields = getVisibleFields();
+        var rows = table.getData("active");
+        var lines = [fields.join("\t")];
+        rows.forEach(function(r) {
+          lines.push(fields.map(function(f) {
+            return String(r[f] ?? "").replace(/[\t\r\n]+/g, " ");
+          }).join("\t"));
+        });
+        copyText(lines.join("\n"), e.currentTarget.querySelector(".button-label"), "复制筛选");
       });
 
+      document.getElementById("export-filtered-btn").addEventListener("click", function() {
+        var fields = getVisibleFields();
+        var rows = table.getData("active");
+        var escapeCsv = function(v) {
+          var s = String(v ?? "");
+          if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+          return s;
+        };
+        var lines = [fields.map(escapeCsv).join(",")];
+        rows.forEach(function(r) {
+          lines.push(fields.map(function(f) { return escapeCsv(r[f]); }).join(","));
+        });
+        var blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = "{{ name }}".replace(/\.[^.]+$/, "") + "_filtered.csv";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      });
+
+      var copyButton = document.querySelector(".copy-path-button");
+      copyButton.addEventListener("click", function() {
+        copyText(
+          copyButton.getAttribute("data-copy-path") || "",
+          copyButton.querySelector(".button-label"),
+          "复制路径"
+        );
+      });
+
+      // Column picker with search & bulk toggles
       var picker = document.getElementById("column-picker");
       var pickerList = document.getElementById("column-picker-list");
+      var pickerSearch = document.getElementById("column-picker-search");
 
       function renderColumnPicker() {
+        var kw = pickerSearch.value.trim().toLowerCase();
         pickerList.innerHTML = "";
         table.getColumns().forEach(function(column) {
           var definition = column.getDefinition();
+          var title = definition.title || definition.field;
+          if (kw && title.toLowerCase().indexOf(kw) === -1) return;
           var label = document.createElement("label");
           var checkbox = document.createElement("input");
           checkbox.type = "checkbox";
           checkbox.checked = column.isVisible();
           checkbox.addEventListener("change", function() {
-            if (checkbox.checked) {
-              column.show();
-            } else {
-              column.hide();
-            }
+            if (checkbox.checked) column.show();
+            else column.hide();
           });
           label.appendChild(checkbox);
-          label.appendChild(document.createTextNode(definition.title || definition.field));
+          label.appendChild(document.createTextNode(title));
           pickerList.appendChild(label);
         });
       }
+
+      pickerSearch.addEventListener("input", renderColumnPicker);
+      document.getElementById("cols-all").addEventListener("click", function() {
+        table.getColumns().forEach(function(c) { c.show(); });
+        renderColumnPicker();
+      });
+      document.getElementById("cols-none").addEventListener("click", function() {
+        table.getColumns().forEach(function(c) { c.hide(); });
+        renderColumnPicker();
+      });
+      document.getElementById("cols-top10").addEventListener("click", function() {
+        table.getColumns().forEach(function(c, i) { if (i < 10) c.show(); else c.hide(); });
+        renderColumnPicker();
+      });
 
       document.getElementById("column-picker-button").addEventListener("click", function(event) {
         event.stopPropagation();
         renderColumnPicker();
         picker.classList.toggle("open");
       });
-
       document.getElementById("column-picker-close").addEventListener("click", function() {
         picker.classList.remove("open");
       });
-
       document.addEventListener("click", function(event) {
         if (!picker.contains(event.target)) {
+          picker.classList.remove("open");
+        }
+      });
+
+      // Column distribution stats modal
+      var statsBackdrop = document.getElementById("stats-backdrop");
+      var statsSelect = document.getElementById("stats-col-select");
+      var statsBody = document.getElementById("stats-body");
+
+      function loadColumnStats(colName) {
+        if (!colName) return;
+        statsBody.textContent = "正在计算统计…";
+        var extra = new URLSearchParams(extraParams.replace(/^&/, ""));
+        extra.set("col", colName);
+        fetch("/api/tsv/stats/" + encodedPath + "?" + extra.toString())
+          .then(function(r) { return r.json(); })
+          .then(function(d) {
+            if (d.detail) {
+              statsBody.textContent = "统计失败：" + d.detail;
+              return;
+            }
+            var html = '<div class="stats-grid">'
+              + '<div class="stat-card"><div class="stat-label">总行数</div><div class="stat-num">' + d.totalRows + '</div></div>'
+              + '<div class="stat-card"><div class="stat-label">非空率</div><div class="stat-num">' + (d.nonEmptyRate * 100).toFixed(1) + '%</div></div>'
+              + '<div class="stat-card"><div class="stat-label">空值数</div><div class="stat-num">' + d.emptyCount + '</div></div>'
+              + '<div class="stat-card"><div class="stat-label">唯一值</div><div class="stat-num">' + d.uniqueCount + '</div></div>'
+              + '</div>';
+            if (d.numeric) {
+              var n = d.numeric;
+              html += '<div style="font-weight:600;margin:6px 0;">数值摘要（' + n.count + ' 条有效数值）</div>'
+                + '<div class="stats-grid">'
+                + '<div class="stat-card"><div class="stat-label">min</div><div class="stat-num">' + n.min + '</div></div>'
+                + '<div class="stat-card"><div class="stat-label">p50</div><div class="stat-num">' + n.p50 + '</div></div>'
+                + '<div class="stat-card"><div class="stat-label">mean</div><div class="stat-num">' + n.mean + '</div></div>'
+                + '<div class="stat-card"><div class="stat-label">p95</div><div class="stat-num">' + n.p95 + '</div></div>'
+                + '<div class="stat-card"><div class="stat-label">max</div><div class="stat-num">' + n.max + '</div></div>'
+                + '</div>';
+            }
+            html += '<div style="font-weight:600;margin:8px 0 6px;">Top ' + d.topValues.length + ' 高频值（点击可直接筛选）</div>'
+              + '<div class="freq-list" id="stats-freq-list"></div>';
+            statsBody.innerHTML = html;
+
+            var listEl = document.getElementById("stats-freq-list");
+            var maxCount = d.topValues.length ? d.topValues[0].count : 1;
+            d.topValues.forEach(function(item) {
+              var row = document.createElement("div");
+              row.className = "freq-row";
+              row.title = "点击按此值筛选";
+              var top = document.createElement("div");
+              top.className = "freq-top";
+              var valSpan = document.createElement("span");
+              valSpan.className = "freq-val";
+              valSpan.textContent = item.value;
+              var cntSpan = document.createElement("span");
+              cntSpan.className = "freq-cnt";
+              cntSpan.textContent = item.count + " (" + (item.ratio * 100).toFixed(1) + "%)";
+              top.appendChild(valSpan);
+              top.appendChild(cntSpan);
+
+              var barBg = document.createElement("div");
+              barBg.className = "freq-bar-bg";
+              var bar = document.createElement("div");
+              bar.className = "freq-bar";
+              bar.style.width = Math.max(2, Math.round(item.count / maxCount * 100)) + "%";
+              barBg.appendChild(bar);
+
+              row.appendChild(top);
+              row.appendChild(barBg);
+              row.onclick = function() {
+                document.getElementById("key").value = colName;
+                document.getElementById("value").value = item.value;
+                statsBackdrop.classList.remove("open");
+                applyKeyFilter();
+              };
+              listEl.appendChild(row);
+            });
+          })
+          .catch(function(err) {
+            statsBody.textContent = "统计加载失败：" + String(err);
+          });
+      }
+
+      document.getElementById("stats-btn").addEventListener("click", function() {
+        var currentKey = document.getElementById("key").value;
+        if (currentKey && rawColumns.indexOf(currentKey) !== -1) {
+          statsSelect.value = currentKey;
+        }
+        statsBackdrop.classList.add("open");
+        loadColumnStats(statsSelect.value);
+      });
+      statsSelect.addEventListener("change", function() {
+        loadColumnStats(this.value);
+      });
+      document.getElementById("stats-close").addEventListener("click", function() {
+        statsBackdrop.classList.remove("open");
+      });
+      statsBackdrop.addEventListener("click", function(e) {
+        if (e.target === statsBackdrop) statsBackdrop.classList.remove("open");
+      });
+
+      document.addEventListener("keydown", function(e) {
+        if (e.key === "Escape") {
+          document.getElementById("lightbox").style.display = "none";
+          statsBackdrop.classList.remove("open");
           picker.classList.remove("open");
         }
       });
