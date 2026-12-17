@@ -17,13 +17,6 @@ from pathlib import Path
 from urllib.parse import quote
 
 MARKDOWN_EXTENSIONS = {".md", ".markdown"}
-TABLE_EXTENSIONS = {".csv", ".json", ".jsonl", ".ndjson", ".tsv", ".xls", ".xlsx"}
-INLINE_TEXT_VIEW_EXTENSIONS = {".html", ".htm", ".svg"}
-INLINE_VIEW_EXTENSIONS = INLINE_TEXT_VIEW_EXTENSIONS | {
-    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".avif",
-    ".pdf",
-    ".mp3", ".mp4", ".webm", ".ogg", ".wav", ".m4a", ".m4v", ".mov",
-}
 EXCLUDED_DIRS = (
     ".git",
     ".hg",
@@ -144,39 +137,10 @@ def build_links(path: Path, base_url: str) -> list[tuple[str, str]]:
     if path.is_dir():
         return [("list", _url(base_url, "list", path))]
 
-    links = [
-        ("list", _url(base_url, "list", path.parent)),
+    return [
+        ("open", _url(base_url, "open", path)),
         ("download", _url(base_url, "download", path)),
     ]
-    suffix = path.suffix.lower()
-    if suffix in MARKDOWN_EXTENSIONS:
-        links.extend(
-            [
-                ("markdown", _url(base_url, "md", path)),
-                ("html", _url(base_url, "md", path, "?download=1")),
-            ],
-        )
-    elif suffix == ".xlsx":
-        links.extend(
-            [
-                ("xlsx", _url(base_url, "xlsx", path)),
-                ("table", _url(base_url, "tsv", path, "?mode=tsv&reload=1")),
-            ],
-        )
-    elif suffix in TABLE_EXTENSIONS:
-        table_query = "?delim=%2C&reload=1" if suffix == ".csv" else "?reload=1"
-        links.extend(
-            [
-                ("table", _url(base_url, "tsv", path, table_query)),
-                ("excel", _url(base_url, "excel", path)),
-            ],
-        )
-    elif suffix in INLINE_VIEW_EXTENSIONS:
-        links.append(("view", _url(base_url, "view", path)))
-        if suffix in INLINE_TEXT_VIEW_EXTENSIONS:
-            links.append(("code", _url(base_url, "code", path)))
-
-    return links
 
 
 def _has_tty() -> bool:

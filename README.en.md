@@ -143,7 +143,7 @@ You can also use the Makefile wrapper:
 make fp ARGS="README.md data.tsv"
 ```
 
-Markdown files print preview and interactive HTML download URLs. Tabular files print table-view and Excel URLs. Directories print only the directory listing URL.
+Files print `open` (dispatched by `/open` to the right viewer or inline renderer) and `download` (attachment download) URLs; directories print only the `list` URL.
 
 ```bash
 fp --host bddwd-acg-tge43qlalf9.bddwd.baidu.com --port 8113 README.md

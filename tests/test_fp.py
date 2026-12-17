@@ -79,7 +79,8 @@ class DefaultPortTests(unittest.TestCase):
             ):
                 exit_code = fp.main(["--host", "localhost", "--port", "8120", str(target)])
             self.assertEqual(exit_code, 0)
-            self.assertIn("http://localhost:8120/list/", stdout.getvalue())
+            self.assertIn("http://localhost:8120/open/", stdout.getvalue())
+            self.assertIn("http://localhost:8120/download/", stdout.getvalue())
 
 
 class HtmlExportTests(unittest.TestCase):
@@ -317,7 +318,8 @@ class PathPickerTests(unittest.TestCase):
                 include_all=False,
                 fzf_args=[],
             )
-            self.assertIn("/view/", stdout.getvalue())
+            self.assertIn("/open/", stdout.getvalue())
+            self.assertIn("/download/", stdout.getvalue())
 
     def test_iter_walk_paths_and_fd_command_include_runs_and_prune_noisy_dirs(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -450,35 +452,28 @@ class PathPickerTests(unittest.TestCase):
 
 
 class BuildLinksTests(unittest.TestCase):
-    def test_build_links_for_inline_viewable_csv_jsonl_and_markdown(self):
+    def test_build_links_returns_open_and_download_for_files_and_list_for_dirs(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            html_file = root / "review.html"
-            png_file = root / "shot.png"
-            csv_file = root / "items.csv"
-            jsonl_file = root / "events.jsonl"
-            markdown_file = root / "notes.markdown"
-            for f in (html_file, png_file, csv_file, jsonl_file, markdown_file):
-                f.write_text("x\n", encoding="utf-8")
+            subdir = root / "nested"
+            subdir.mkdir()
 
-            html_links = dict(fp.build_links(html_file, "http://localhost:8113"))
-            self.assertTrue(html_links["view"].startswith("http://localhost:8113/view/"))
-            self.assertTrue(html_links["code"].startswith("http://localhost:8113/code/"))
+            self.assertEqual(
+                fp.build_links(subdir, "http://localhost:8113"),
+                [("list", f"http://localhost:8113/list/{subdir.as_posix()}")],
+            )
 
-            png_links = dict(fp.build_links(png_file, "http://localhost:8113"))
-            self.assertTrue(png_links["view"].startswith("http://localhost:8113/view/"))
-            self.assertNotIn("code", png_links)
-
-            csv_links = dict(fp.build_links(csv_file, "http://localhost:8113"))
-            self.assertIn("?delim=%2C&reload=1", csv_links["table"])
-
-            jsonl_links = dict(fp.build_links(jsonl_file, "http://localhost:8113"))
-            self.assertIn("/tsv/", jsonl_links["table"])
-            self.assertIn("/excel/", jsonl_links["excel"])
-
-            md_links = dict(fp.build_links(markdown_file, "http://localhost:8113"))
-            self.assertIn("/md/", md_links["markdown"])
-            self.assertIn("?download=1", md_links["html"])
+            for name in ("review.html", "shot.png", "items.csv", "events.jsonl", "notes.markdown", "app.py"):
+                target = root / name
+                target.write_text("x\n", encoding="utf-8")
+                with self.subTest(name=name):
+                    self.assertEqual(
+                        fp.build_links(target, "http://localhost:8113"),
+                        [
+                            ("open", f"http://localhost:8113/open/{target.as_posix()}"),
+                            ("download", f"http://localhost:8113/download/{target.as_posix()}"),
+                        ],
+                    )
 
 if __name__ == "__main__":
     unittest.main()

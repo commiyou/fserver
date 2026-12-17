@@ -142,7 +142,7 @@ uv run fp README.md
 make fp ARGS="README.md data.tsv"
 ```
 
-Markdown 文件会输出预览和交互式 HTML 下载地址；表格文件会输出表格查看和 Excel 地址；目录只输出目录浏览地址。
+文件统一输出 `open`（由服务端 `/open` 自动分流到对应查看器或内联渲染）和 `download`（附件下载）地址；目录只输出 `list` 目录浏览地址。
 
 ```bash
 fp --host bddwd-acg-tge43qlalf9.bddwd.baidu.com --port 8113 README.md
