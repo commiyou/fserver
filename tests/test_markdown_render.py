@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -126,6 +127,41 @@ class MarkdownRenderTests(unittest.TestCase):
         )
         self.assertIn("overscroll-behavior-y: auto;", html)
         self.assertNotIn("overscroll-behavior: contain;", html)
+
+    def test_live_markdown_rewrites_relative_images_to_view_and_adds_code_link(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            md_path = root / "doc.md"
+            md_path.write_text("# Demo\n\n![pic](./img/demo.png)\n", encoding="utf-8")
+
+            live_request = fserver.Request(
+                {
+                    "type": "http",
+                    "method": "GET",
+                    "path": fserver._route_url("/md", md_path),
+                    "query_string": b"",
+                    "headers": [],
+                }
+            )
+            live_resp = asyncio.run(fserver.render_md(live_request, str(md_path)))
+            live_html = live_resp.body.decode("utf-8")
+            expected_img_src = fserver._route_url("/view", (root / "img" / "demo.png").resolve())
+            self.assertIn(f'src="{expected_img_src}"', live_html)
+            self.assertIn(f'href="{fserver._route_url("/code", md_path)}"', live_html)
+
+            export_request = fserver.Request(
+                {
+                    "type": "http",
+                    "method": "GET",
+                    "path": fserver._route_url("/md", md_path),
+                    "query_string": b"download=1",
+                    "headers": [],
+                }
+            )
+            export_resp = asyncio.run(fserver.render_md(export_request, str(md_path)))
+            export_html = export_resp.body.decode("utf-8")
+            self.assertIn('src="./img/demo.png"', export_html)
+            self.assertNotIn(f'href="{fserver._route_url("/code", md_path)}"', export_html)
 
 
 if __name__ == "__main__":

@@ -236,13 +236,25 @@ def _route_url(prefix: str, path: Path) -> str:
     return f"{prefix}/{_quote_route_path(path)}"
 
 
+MARKDOWN_EXTENSIONS = {".md", ".markdown"}
+
+INLINE_TEXT_VIEW_EXTENSIONS = {".html", ".htm", ".svg"}
+
+INLINE_BINARY_VIEW_EXTENSIONS = {
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".avif",
+    ".pdf",
+    ".mp3", ".mp4", ".webm", ".ogg", ".wav", ".m4a", ".m4v", ".mov",
+}
+
+INLINE_VIEW_EXTENSIONS = INLINE_TEXT_VIEW_EXTENSIONS | INLINE_BINARY_VIEW_EXTENSIONS
+
 CODE_TEXT_EXTENSIONS = {
     ".py", ".pyi", ".sh", ".bash", ".zsh", ".fish",
     ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx",
     ".json", ".jsonl", ".ndjson", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".env",
     ".sql", ".go", ".rs", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh",
     ".java", ".kt", ".scala", ".rb", ".php", ".pl", ".lua", ".r", ".m", ".swift",
-    ".html", ".htm", ".css", ".scss", ".less", ".xml", ".svg",
+    ".css", ".scss", ".less", ".xml",
     ".log", ".txt", ".out", ".err", ".diff", ".patch",
     ".mk", ".cmake", ".proto", ".thrift", ".graphql", ".tf", ".hcl",
     ".dockerfile", ".gitignore", ".gitattributes", ".editorconfig", ".vim", ".tmux",
@@ -255,13 +267,17 @@ CODE_TEXT_FILENAMES = {
     ".bashrc", ".zshrc", ".zshenv", ".profile", ".vimrc", ".tmux.conf",
     ".gitignore", ".gitattributes", ".editorconfig", ".env",
 }
+CODE_TEXT_FILENAMES_LOWER = {name.lower() for name in CODE_TEXT_FILENAMES}
+CODE_TEXT_NAME_PREFIXES = (".env.", "dockerfile.", "makefile.")
 
 KNOWN_BINARY_EXTENSIONS = {
-    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp",
-    ".pdf", ".zip", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".tar",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".avif", ".heic", ".tif", ".tiff",
+    ".pdf", ".zip", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".tar", ".zst", ".lz4", ".snappy",
     ".whl", ".so", ".dylib", ".dll", ".exe", ".o", ".a", ".pyc", ".pyo",
-    ".class", ".jar", ".parquet", ".feather", ".arrow", ".db", ".sqlite", ".sqlite3",
-    ".bin", ".dat", ".mp3", ".mp4", ".mov", ".avi", ".wav",
+    ".class", ".jar", ".parquet", ".feather", ".arrow", ".orc", ".avro", ".db", ".sqlite", ".sqlite3",
+    ".xls", ".xlsm", ".doc", ".docx", ".ppt", ".pptx", ".odt", ".ods", ".epub",
+    ".hdf5", ".h5", ".npy", ".npz", ".pt", ".pth", ".ckpt", ".safetensors", ".onnx", ".pkl", ".pickle", ".pb",
+    ".bin", ".dat", ".mp3", ".mp4", ".mov", ".avi", ".wav", ".webm", ".mkv", ".m4v", ".m4a", ".ogg", ".flac", ".aac",
     ".ttf", ".otf", ".woff", ".woff2",
 }
 
@@ -292,7 +308,7 @@ CODE_LANGUAGE_MAP = {
     ".diff": "diff", ".patch": "diff",
     ".mk": "makefile", ".cmake": "cmake",
     ".dockerfile": "dockerfile",
-    ".md": "markdown",
+    ".md": "markdown", ".markdown": "markdown",
     ".proto": "protobuf",
     ".graphql": "graphql",
     ".vim": "vim",
@@ -313,15 +329,26 @@ _LINE_SPEC_RE = re.compile(
 
 def _is_known_text_file(path: Path) -> bool:
     """Return True if path matches a known text/code extension or filename."""
-    return path.suffix.lower() in CODE_TEXT_EXTENSIONS or path.name in CODE_TEXT_FILENAMES
+    name_lower = path.name.lower()
+    return (
+        path.suffix.lower() in CODE_TEXT_EXTENSIONS
+        or name_lower in CODE_TEXT_FILENAMES_LOWER
+        or name_lower.startswith(CODE_TEXT_NAME_PREFIXES)
+    )
 
 
 def _looks_like_text_file(path: Path) -> bool:
     """Sniff up to 8 KiB to detect UTF-8 text files when extension is unknown."""
-    if _is_known_text_file(path):
-        return True
-    if path.suffix.lower() in KNOWN_BINARY_EXTENSIONS:
+    suffix = path.suffix.lower()
+    if suffix in INLINE_BINARY_VIEW_EXTENSIONS or suffix in KNOWN_BINARY_EXTENSIONS:
         return False
+    if (
+        _is_known_text_file(path)
+        or suffix in INLINE_TEXT_VIEW_EXTENSIONS
+        or suffix in MARKDOWN_EXTENSIONS
+        or suffix in {".tsv", ".csv"}
+    ):
+        return True
     try:
         with path.open("rb") as f:
             sample = f.read(CODE_SNIFF_BYTES)
@@ -341,6 +368,12 @@ def _code_language(path: Path) -> str:
     name_lower = path.name.lower()
     if name_lower in CODE_LANGUAGE_MAP:
         return CODE_LANGUAGE_MAP[name_lower]
+    if name_lower.startswith(".env."):
+        return "ini"
+    if name_lower.startswith("dockerfile."):
+        return "dockerfile"
+    if name_lower.startswith("makefile."):
+        return "makefile"
     return CODE_LANGUAGE_MAP.get(path.suffix.lower(), "plaintext")
 
 
@@ -373,17 +406,27 @@ def _line_fragment(start_line: int | None, end_line: int | None) -> str:
     return f"#L{start_line}-L{end_line}"
 
 
+def _tsv_view_url(path: Path) -> str:
+    """Build the /tsv viewer URL, appending comma delimiter for .csv files."""
+    base = _route_url("/tsv", path)
+    if path.suffix.lower() == ".csv":
+        return f"{base}?delim=%2C"
+    return base
+
+
 def _file_open_url(path: Path, *, sniff_text: bool = False) -> str:
     """Return the default action URL for a file."""
     suffix = path.suffix.lower()
-    if suffix == ".md":
+    if suffix in MARKDOWN_EXTENSIONS:
         return _route_url("/md", path)
     if suffix == ".xlsx":
         return _route_url("/xlsx", path)
     if suffix == ".tsv":
         return _route_url("/tsv", path)
     if suffix == ".csv":
-        return f"{_route_url('/tsv', path)}?delim=%2C"
+        return _tsv_view_url(path)
+    if suffix in INLINE_VIEW_EXTENSIONS:
+        return _route_url("/view", path)
     is_text = _looks_like_text_file(path) if sniff_text else _is_known_text_file(path)
     if is_text:
         return _route_url("/code", path)
@@ -391,8 +434,14 @@ def _file_open_url(path: Path, *, sniff_text: bool = False) -> str:
 
 
 def _file_preview_url(path: Path) -> str | None:
-    """Return a preview URL only for document formats with a dedicated viewer."""
-    if path.suffix.lower() in {".md", ".tsv", ".csv", ".xlsx"} or _is_known_text_file(path):
+    """Return a preview URL for document formats with a dedicated viewer or inline preview."""
+    suffix = path.suffix.lower()
+    if (
+        suffix in MARKDOWN_EXTENSIONS
+        or suffix in {".tsv", ".csv", ".xlsx"}
+        or suffix in INLINE_VIEW_EXTENSIONS
+        or _is_known_text_file(path)
+    ):
         return _file_open_url(path)
     return None
 
@@ -437,6 +486,8 @@ def get_directory_contents(directory: Path | str) -> list[dict[str, Any]]:
                 preview_url = _file_preview_url(item_path)
                 if preview_url:
                     item_info["preview_url"] = preview_url
+                if item_path.suffix.lower() in (INLINE_TEXT_VIEW_EXTENSIONS | MARKDOWN_EXTENSIONS):
+                    item_info["code_url"] = _route_url("/code", item_path)
                 item_info["download_url"] = _route_url("/download", item_path)
             contents.append(item_info)
     return contents
@@ -585,15 +636,34 @@ async def download_excel(
         raise HTTPException(status_code=500, detail=str(e)) from None
 
 
-@app.get("/download/{file_path:path}")
-async def download_file(file_path: str) -> Response:
-    """download file"""
-    file_path = file_path.strip()
-    if not os.path.exists(file_path):
+@app.get("/view/{file_path:path}", name="view")
+async def view_file(request: Request, file_path: str) -> Response:
+    """Serve a file inline with its detected MIME type for browser rendering."""
+    path = Path(file_path)
+    if path.is_dir():
+        return RedirectResponse(
+            url=_route_url("/list", path),
+            status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+        )
+    if not path.is_file():
         raise HTTPException(status_code=404, detail=f"File not found: {file_path}")
-    if os.path.isdir(file_path):
+    redirect = _canonical_route_redirect(request, "/view", path)
+    if redirect is not None:
+        return redirect
+    return FileResponse(path)
+
+
+@app.get("/download/{file_path:path}", name="download")
+async def download_file(file_path: str) -> Response:
+    """Download a file as an attachment."""
+    path = Path(file_path)
+    if not path.exists() and file_path != file_path.strip():
+        path = Path(file_path.strip())
+    if not path.exists():
+        raise HTTPException(status_code=404, detail=f"File not found: {file_path}")
+    if path.is_dir():
         raise HTTPException(status_code=400, detail=f"Path is a directory: {file_path}.")
-    return FileResponse(file_path)
+    return FileResponse(path, filename=path.name)
 
 
 def _tsv_cache_key(
@@ -642,8 +712,24 @@ def read_file(
             df = pd.read_excel(path, sheet_name=sheet if sheet else 0, dtype=str)
             df = df.fillna("")
             df.columns = [str(x).replace(".", "-") for x in df.columns]
-        elif path.suffix in {".json", ".ndjson"}:
-            df = pd.read_json(path, dtype=str, lines=True).fillna("")
+        elif path.suffix.lower() in {".jsonl", ".ndjson"}:
+            try:
+                df = pd.read_json(path, dtype=str, lines=True).fillna("")
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=f"JSONL Parse Error: {e}") from e
+            df.columns = [str(x).replace(".", "-") for x in df.columns]
+        elif path.suffix.lower() == ".json":
+            with path.open("rb") as fb:
+                prefix = fb.read(4096).lstrip()
+            try_lines_first = not prefix.startswith(b"[")
+            try:
+                df = pd.read_json(path, dtype=str, lines=try_lines_first).fillna("")
+            except ValueError:
+                try:
+                    df = pd.read_json(path, dtype=str, lines=not try_lines_first).fillna("")
+                except ValueError as e:
+                    raise HTTPException(status_code=400, detail=f"JSON Parse Error: {e}") from e
+            df.columns = [str(x).replace(".", "-") for x in df.columns]
         else:
             try:
                 if names_list:
@@ -1085,7 +1171,10 @@ def _read_code_window(
 
 
 @app.get("/open/{file_path:path}", name="open_path")
-async def open_path(file_path: str) -> RedirectResponse:
+async def open_path(
+    file_path: str,
+    view: Annotated[Optional[str], Query()] = None,
+) -> RedirectResponse:
     """Resolve a path (with optional :line[:col] or :start-end) and redirect to its viewer."""
     path, start_line, end_line = _split_path_and_line_spec(file_path)
     if path.is_dir():
@@ -1096,7 +1185,29 @@ async def open_path(file_path: str) -> RedirectResponse:
     if not path.is_file():
         raise HTTPException(status_code=404, detail=f"Path not found: {file_path}")
 
-    target_url = _file_open_url(path, sniff_text=True)
+    view_mode = view.strip().lower() if view else None
+    if view_mode is not None:
+        if view_mode in {"code", "source"}:
+            target_url = _route_url("/code", path)
+        elif view_mode in {"view", "inline"}:
+            target_url = _route_url("/view", path)
+        elif view_mode in {"raw", "txt"}:
+            target_url = _route_url("/txt", path)
+        elif view_mode == "download":
+            target_url = _route_url("/download", path)
+        elif view_mode in {"md", "markdown"}:
+            target_url = _route_url("/md", path)
+        elif view_mode in {"tsv", "table"}:
+            target_url = _tsv_view_url(path)
+        elif view_mode == "xlsx":
+            target_url = _route_url("/xlsx", path)
+        else:
+            raise HTTPException(status_code=400, detail=f"Unsupported view mode: {view}")
+    elif start_line is not None and _looks_like_text_file(path):
+        target_url = _route_url("/code", path)
+    else:
+        target_url = _file_open_url(path, sniff_text=True)
+
     if target_url.startswith("/code/"):
         fragment = _line_fragment(start_line, end_line)
         if start_line is not None:
@@ -1132,8 +1243,9 @@ async def read_code(
 
     result = _read_code_window(path, start=start, limit=limit, line=line, full=full)
     if result["is_binary"]:
+        fallback_prefix = "/view" if path.suffix.lower() in INLINE_BINARY_VIEW_EXTENSIONS else "/download"
         return RedirectResponse(
-            url=_route_url("/download", path),
+            url=_route_url(fallback_prefix, path),
             status_code=status.HTTP_307_TEMPORARY_REDIRECT,
         )
 
@@ -1161,8 +1273,9 @@ async def read_code(
         "code_url": code_url,
         "txt_url": _route_url("/txt", path),
         "download_url": _route_url("/download", path),
-        "md_url": _route_url("/md", path) if suffix == ".md" else None,
-        "tsv_url": _route_url("/tsv", path) if suffix in {".json", ".jsonl", ".ndjson", ".tsv", ".csv"} else None,
+        "view_url": _route_url("/view", path) if suffix in INLINE_TEXT_VIEW_EXTENSIONS else None,
+        "md_url": _route_url("/md", path) if suffix in MARKDOWN_EXTENSIONS else None,
+        "tsv_url": _tsv_view_url(path) if suffix in {".json", ".jsonl", ".ndjson", ".tsv", ".csv"} else None,
         "language": language,
         "enable_highlight": enable_highlight,
         "lines": result["lines"],
@@ -1207,8 +1320,8 @@ _IMG_SRC_RE = re.compile(r'(<img\b[^>]*?\bsrc=)(["\'])(.*?)\2', re.IGNORECASE)
 
 
 def _rewrite_relative_img_src(html_body: str, base_dir: Path) -> str:
-    """Point relative <img src> values at /download/<absolute path>."""
-    from urllib.parse import quote, unquote, urlsplit
+    """Point relative <img src> values at /view/<absolute path>."""
+    from urllib.parse import unquote, urlsplit
 
     def _sub(m: re.Match) -> str:
         src = html_mod.unescape(m.group(3))
@@ -1216,7 +1329,7 @@ def _rewrite_relative_img_src(html_body: str, base_dir: Path) -> str:
         if parts.scheme or parts.netloc or src.startswith(("/", "#")) or not parts.path:
             return m.group(0)
         target = Path(os.path.normpath(base_dir / unquote(parts.path)))
-        return f"{m.group(1)}{m.group(2)}/download/{quote(str(target))}{m.group(2)}"
+        return f"{m.group(1)}{m.group(2)}{_route_url('/view', target)}{m.group(2)}"
 
     return _IMG_SRC_RE.sub(_sub, html_body)
 
@@ -1303,8 +1416,9 @@ async def render_md(request: Request, file_path: str) -> Response:
     html_body = converter.convert(content)
 
     # Relative image paths would resolve to /md/<dir>/img/x.jpg and hit this
-    # route; serve them through /download instead. Exported HTML keeps them as-is.
-    if "path" in request.scope and request.query_params.get("download") != "1":
+    # route; serve them through /view instead. Exported HTML keeps them as-is.
+    is_live_view = "path" in request.scope and request.query_params.get("download") != "1"
+    if is_live_view:
         html_body = _rewrite_relative_img_src(html_body, path.resolve().parent)
     html_body = _wrap_markdown_tables(html_body)
 
@@ -1313,6 +1427,11 @@ async def render_md(request: Request, file_path: str) -> Response:
     markdown_breadcrumbs_html = render_breadcrumbs_html(path.parent, path.name)
     markdown_download_url = f"{_route_url('/md', path)}?download=1"
     markdown_raw_download_url = _route_url("/download", path)
+    markdown_code_action = (
+        f'<a href="{html_mod.escape(_route_url("/code", path), quote=True)}">源码</a>'
+        if is_live_view
+        else ""
+    )
     markdown_copy_path = html_mod.escape(str(path.resolve()), quote=True)
     toc_sidebar = (
         '<aside class="toc-sidebar" id="toc-sidebar">'
@@ -1580,6 +1699,7 @@ async def render_md(request: Request, file_path: str) -> Response:
     <div class="topbar-actions">
       {'<button class="toc-toggle" type="button" aria-expanded="true">隐藏目录</button>' if has_toc else ''}
       <button class="copy-path-button" type="button" data-copy-path="{markdown_copy_path}" title="{markdown_copy_path}">复制路径</button>
+      {markdown_code_action}
       <a href="{markdown_download_url}">下载 HTML</a>
       <a href="{markdown_raw_download_url}">下载</a>
     </div>

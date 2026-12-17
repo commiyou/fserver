@@ -311,6 +311,9 @@
         <button class="button copy-path-button" type="button" data-copy-path="{{ copy_path }}" title="{{ copy_path }}">复制路径</button>
         <button class="button" type="button" id="copy-link-button">复制行链接</button>
         <button class="button" type="button" id="wrap-toggle">自动换行</button>
+        {% if view_url %}
+        <a class="button" href="{{ view_url }}">预览</a>
+        {% endif %}
         {% if md_url %}
         <a class="button" href="{{ md_url }}">Markdown</a>
         {% endif %}

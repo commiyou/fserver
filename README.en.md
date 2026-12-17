@@ -11,7 +11,7 @@ A lightweight file server and data viewer for engineers. It provides directory b
 - Browse local directories and files with URL paths that map directly to the filesystem.
 - Load directory listings through `GET /api/list/{path}` and render them with Tabulator.
 - Copy the current absolute directory, Markdown, or table path with one click.
-- Filename clicks open Markdown for `.md`, the spreadsheet viewer (`/xlsx`) for `.xlsx`, the table viewer (`/tsv`) for `.tsv`/`.csv`, and download all other files.
+- Filename clicks open Markdown for `.md`/`.markdown`, the spreadsheet viewer (`/xlsx`) for `.xlsx`, the table viewer (`/tsv`) for `.tsv`/`.csv`, inline browser rendering (`/view`) for `.html`/`.htm`/`.svg`/images/PDF/media, the code viewer (`/code`) for source/text files, and attachment downloads (`/download`) for other binaries.
 - The list and Markdown pages share the same breadcrumb component, with horizontal scrolling for long paths.
 - Upload files to a target directory through the UI or API.
 - Download original files.
@@ -149,22 +149,21 @@ Markdown files print preview and interactive HTML download URLs. Tabular files p
 fp --host bddwd-acg-tge43qlalf9.bddwd.baidu.com --port 8113 README.md
 fp --format json README.md
 fp --html README.md              # Write README.html next to README.md
-fp -d templates                  # Find a directory by name
+fp review                        # Fuzzy path search with fzf when not found directly (auto-selects unique match)
+fp b3/review                     # Fuzzy search with path fragments
+fp -f                            # Launch fzf interactively (Tab for multi-select)
+fp -f b3 review                  # Multi-token fuzzy query (fzf --query "b3 review")
+fp -d templates                  # Match directories only
+fp -a -f config                  # Include normally excluded dirs (.git/.venv/node_modules)
 ```
 
 `--html` (also available as `--export-html`) uses the same renderer as the `/md/` page to convert each Markdown input directly to a same-name `.html` file in the source directory. An existing target is overwritten.
 
-With `fzf` installed, a bare filename without directory separators is searched recursively by exact
-basename, including an identically named file in the current directory. A unique result is used
-directly; multiple results open the selector:
-
-```bash
-fp data.tsv
-```
-
-Without `fzf`, arguments retain their original behavior as direct paths. Use `--no-fzf` to force
-that behavior when `fzf` is installed. `fd` optionally accelerates lookup and falls back to
-filesystem traversal. Repeat `--fzf-arg` to pass arguments to `fzf`.
+Lookup rules:
+- Existing local paths (relative paths, `~`, `.`, `..`) resolve **directly** with no tree scan. Use `fp -f <query>` to force recursive search even when a local match exists.
+- Non-existent relative queries in an interactive terminal with `fzf` stream candidates into `fzf` (`--query <query> --select-1 --exit-0 --multi`): a unique match is selected automatically, multiple matches open the picker (with multi-select), and zero matches exit immediately.
+- Candidate discovery ignores `.gitignore` so generated artifacts/data (`runs/`, `data/`, `*.xlsx`, `*.csv`) remain searchable, while excluding noisy directories (`.git`, `.venv`, `node_modules`, `__pycache__`, etc.) unless `-a/--all` is set.
+- Without `fzf`, in non-TTY environments, or with `--no-fzf`, arguments are treated strictly as direct paths. `fd` is used for streaming when installed, falling back to a pruned directory walk. Repeat `--fzf-arg` to pass extra arguments to `fzf`.
 
 Override the server address with `--host`, `--port`, and `--scheme`. Defaults are the local hostname, `8113`, and `http`. On macOS, the hostname comes from `socket.gethostname()` so a loopback reverse lookup cannot produce `1.0.0.127.in-addr.arpa`.
 
@@ -172,8 +171,11 @@ Override the server address with `--host`, `--port`, and `--scheme`. Defaults ar
 
 ### Browse and view
 
-- `GET /list/{path}`: Browse a directory. `.md`, `.tsv`, `.csv`, and `.xlsx` files open a viewer; other files download.
-- `GET /api/list/{path}`: Return absolute path, directory entries, metadata, breadcrumbs, and default-open/preview/download URLs as JSON.
+- `GET /open/{path}`: Smart path dispatcher (supports `~` expansion and `:line[:col]` / `:start-end` line specs, routing text files with line specs directly to `/code`; optional `?view=code|view|raw|download|md|tsv|xlsx` override).
+- `GET /list/{path}`: Browse a directory; file paths redirect to their default viewer or download.
+- `GET /api/list/{path}`: Return absolute path, directory entries, metadata, breadcrumbs, and default-open/preview/code/download URLs as JSON.
+- `GET /view/{path}`: Serve a file inline with its detected MIME type for browser rendering (HTML, SVG, images, PDF, audio/video).
+- `GET /code/{path}`: Line-numbered, syntax-highlighted code/text viewer with pagination for large files.
 - `GET /xlsx/{path}`: Open the dedicated `.xlsx` spreadsheet viewer.
   - `sheet`: Sheet name or index.
   - `row_start` / `row_limit`: Pagination offset and page size (defaults `0` / `500`, `-1` for all rows).
@@ -194,7 +196,7 @@ Override the server address with `--host`, `--port`, and `--scheme`. Defaults ar
 
 ### Download and export
 
-- `GET /download/{path}`: Download the original file.
+- `GET /download/{path}`: Download the original file as an attachment (`Content-Disposition: attachment`).
 - `GET /excel/{path}`: Convert tabular data to an Excel download.
 
 ### Utility endpoints

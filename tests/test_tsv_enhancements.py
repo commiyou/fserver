@@ -142,6 +142,36 @@ class TsvEnhancementTests(unittest.TestCase):
             self.assertEqual(num["numeric"]["mean"], 300.0)
             self.assertEqual(num["numeric"]["max"], 500.0)
 
+    def test_jsonl_and_json_array_files_load_via_api_tsv(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            jsonl_path = root / "records.JSONL"
+            jsonl_path.write_text(
+                '{"user.id": "101", "name": "alice"}\n{"user.id": "102", "name": "bob"}\n',
+                encoding="utf-8",
+            )
+            json_array_path = root / "records.json"
+            json_array_path.write_text(
+                '[{"user.id": "201", "name": "carol"}, {"user.id": "202", "name": "dave"}]\n',
+                encoding="utf-8",
+            )
+
+            resp_jsonl = asyncio.run(
+                fserver.api_tsv(_make_request(f"/api/tsv/{jsonl_path}"), str(jsonl_path))
+            )
+            payload_jsonl = json.loads(resp_jsonl.body)
+            self.assertEqual(payload_jsonl["recordsTotal"], 2)
+            self.assertEqual(payload_jsonl["data"][0]["user-id"], "101")
+            self.assertEqual(payload_jsonl["data"][1]["name"], "bob")
+
+            resp_json = asyncio.run(
+                fserver.api_tsv(_make_request(f"/api/tsv/{json_array_path}"), str(json_array_path))
+            )
+            payload_json = json.loads(resp_json.body)
+            self.assertEqual(payload_json["recordsTotal"], 2)
+            self.assertEqual(payload_json["data"][0]["user-id"], "201")
+            self.assertEqual(payload_json["data"][1]["name"], "dave")
+
 
 if __name__ == "__main__":
     unittest.main()

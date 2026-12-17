@@ -10,10 +10,33 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
+from collections.abc import Iterator
+from contextlib import suppress
 from pathlib import Path
 from urllib.parse import quote
 
-TABLE_EXTENSIONS = {".csv", ".json", ".ndjson", ".tsv", ".xls", ".xlsx"}
+MARKDOWN_EXTENSIONS = {".md", ".markdown"}
+TABLE_EXTENSIONS = {".csv", ".json", ".jsonl", ".ndjson", ".tsv", ".xls", ".xlsx"}
+INLINE_TEXT_VIEW_EXTENSIONS = {".html", ".htm", ".svg"}
+INLINE_VIEW_EXTENSIONS = INLINE_TEXT_VIEW_EXTENSIONS | {
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".avif",
+    ".pdf",
+    ".mp3", ".mp4", ".webm", ".ogg", ".wav", ".m4a", ".m4v", ".mov",
+}
+EXCLUDED_DIRS = (
+    ".git",
+    ".hg",
+    ".svn",
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".tox",
+)
 DEFAULT_PORT = 8113
 
 
@@ -126,7 +149,7 @@ def build_links(path: Path, base_url: str) -> list[tuple[str, str]]:
         ("download", _url(base_url, "download", path)),
     ]
     suffix = path.suffix.lower()
-    if suffix == ".md":
+    if suffix in MARKDOWN_EXTENSIONS:
         links.extend(
             [
                 ("markdown", _url(base_url, "md", path)),
@@ -141,128 +164,262 @@ def build_links(path: Path, base_url: str) -> list[tuple[str, str]]:
             ],
         )
     elif suffix in TABLE_EXTENSIONS:
+        table_query = "?delim=%2C&reload=1" if suffix == ".csv" else "?reload=1"
         links.extend(
             [
-                ("table", _url(base_url, "tsv", path, "?reload=1")),
+                ("table", _url(base_url, "tsv", path, table_query)),
                 ("excel", _url(base_url, "excel", path)),
             ],
         )
+    elif suffix in INLINE_VIEW_EXTENSIONS:
+        links.append(("view", _url(base_url, "view", path)))
+        if suffix in INLINE_TEXT_VIEW_EXTENSIONS:
+            links.append(("code", _url(base_url, "code", path)))
 
     return links
 
 
-def find_named_paths(name: str, root: Path, directory: bool = False) -> list[Path]:
-    """Find paths whose final component exactly matches name."""
-    if not name or Path(name).name != name:
-        return []
-
-    root = root.resolve()
-    entries: list[Path] = []
-    fd = shutil.which("fd")
-    completed: subprocess.CompletedProcess[str] | None = None
-    if fd is not None:
-        entry_type = "d" if directory else "f"
-        completed = subprocess.run(
-            [fd, "--type", entry_type, "--fixed-strings", "--", name, str(root)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if completed.returncode == 0:
-            entries = [Path(line).resolve() for line in completed.stdout.splitlines() if line]
-
-    if completed is None or completed.returncode != 0:
-        if directory:
-            found_directories: list[Path] = []
-            for current_directory, directory_names, _file_names in os.walk(root):
-                for directory_name in directory_names:
-                    if directory_name == name:
-                        found_directories.append((Path(current_directory) / directory_name).resolve())
-            entries = found_directories
-        else:
-            found_files: list[Path] = []
-            for current_directory, _directory_names, file_names in os.walk(root):
-                if name in file_names:
-                    found_files.append((Path(current_directory) / name).resolve())
-            entries = found_files
-
-    return sorted(
-        {
-            path
-            for path in entries
-            if path.name == name and path.exists() and (path.is_dir() if directory else path.is_file())
-        },
-    )
+def _has_tty() -> bool:
+    """Return True when an interactive terminal is available for fzf."""
+    return sys.stdin.isatty() or sys.stderr.isatty()
 
 
-def select_with_fzf(paths: list[Path], name: str, fzf_args: list[str]) -> Path | None:
-    """Let the user choose one path with fzf, returning None if cancelled."""
+def _build_fd_command(*, directory: bool, include_all: bool) -> list[str] | None:
+    """Build a streaming NUL-delimited fd command, or return None if fd is unavailable."""
+    fd = shutil.which("fd") or shutil.which("fdfind")
+    if fd is None:
+        return None
+    entry_type = "d" if directory else "f"
+    cmd = [fd, "--type", entry_type, "--hidden", "--no-ignore-vcs", "--print0", "--color", "never"]
+    if include_all:
+        cmd.append("--no-ignore")
+    else:
+        for excluded in EXCLUDED_DIRS:
+            cmd.extend(["--exclude", excluded])
+    return cmd
+
+
+def iter_walk_paths(root: Path, *, directory: bool = False, include_all: bool = False) -> Iterator[str]:
+    """Yield relative POSIX paths under root, pruning noisy directories unless include_all."""
+    excluded = set() if include_all else set(EXCLUDED_DIRS)
+    for current_dir, dirnames, filenames in os.walk(root):
+        if excluded:
+            dirnames[:] = [name for name in dirnames if name not in excluded]
+        dirnames.sort()
+        rel_dir = os.path.relpath(current_dir, root)
+        prefix = "" if rel_dir == "." else rel_dir.replace(os.sep, "/") + "/"
+        names = dirnames if directory else sorted(filenames)
+        for name in names:
+            yield f"{prefix}{name}"
+
+
+def _build_fzf_command(
+    fzf: str,
+    query: str,
+    *,
+    directory: bool,
+    fzf_args: list[str],
+    multi: bool = True,
+) -> list[str]:
+    """Build the fzf invocation with streaming NUL I/O and optional initial query."""
+    mode = "dir" if directory else "file"
+    cmd = [
+        fzf,
+        "--height=40%",
+        "--reverse",
+        "--read0",
+        "--print0",
+        f"--prompt=fp({mode})> ",
+    ]
+    if multi:
+        cmd.append("--multi")
+    if query:
+        cmd.extend(["--query", query, "--select-1", "--exit-0"])
+    else:
+        cmd.append("--exit-0")
+    cmd.extend(fzf_args)
+    return cmd
+
+
+def _parse_fzf_selection(stdout_bytes: bytes, root: Path, *, directory: bool) -> list[Path]:
+    """Decode NUL-delimited relative paths returned by fzf into resolved existing Paths."""
+    selected: list[Path] = []
+    seen: set[Path] = set()
+    for raw_item in stdout_bytes.split(b"\0"):
+        if not raw_item:
+            continue
+        candidate = (root / os.fsdecode(raw_item)).resolve()
+        if candidate in seen or not candidate.exists():
+            continue
+        if directory and not candidate.is_dir():
+            continue
+        if not directory and not candidate.is_file():
+            continue
+        seen.add(candidate)
+        selected.append(candidate)
+    return selected
+
+
+def pick_with_fzf(
+    query: str,
+    root: Path,
+    *,
+    directory: bool = False,
+    include_all: bool = False,
+    fzf_args: list[str] | None = None,
+    multi: bool = True,
+) -> tuple[list[Path], int]:
+    """Stream relative paths under root into fzf and return (selected_paths, returncode)."""
     fzf = shutil.which("fzf")
     if fzf is None:
-        return None
+        return [], 127
 
-    current_directory = Path.cwd().resolve()
-    display_paths: dict[str, Path] = {}
-    for path in paths:
-        try:
-            display = path.relative_to(current_directory).as_posix()
-        except ValueError:
-            display = path.as_posix()
-        display_paths[display] = path
-
-    mode = "dir" if paths and paths[0].is_dir() else "file"
-    completed = subprocess.run(
-        [
-            fzf,
-            "--height=40%",
-            "--reverse",
-            f"--prompt=fp({mode}:{name})> ",
-            "--read0",
-            "--print0",
-            *fzf_args,
-        ],
-        input="\0".join(display_paths) + "\0",
-        capture_output=True,
-        text=True,
-        check=False,
+    root = root.resolve()
+    fzf_cmd = _build_fzf_command(
+        fzf,
+        query,
+        directory=directory,
+        fzf_args=fzf_args or [],
+        multi=multi,
     )
-    if completed.returncode != 0:
-        return None
+    fd_cmd = _build_fd_command(directory=directory, include_all=include_all)
 
-    selected = completed.stdout.removesuffix("\0")
-    return display_paths.get(selected)
+    if fd_cmd is not None:
+        producer = subprocess.Popen(
+            fd_cmd,
+            cwd=root,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        picker: subprocess.Popen[bytes] | None = None
+        try:
+            picker = subprocess.Popen(
+                fzf_cmd,
+                cwd=root,
+                stdin=producer.stdout,
+                stdout=subprocess.PIPE,
+            )
+            assert producer.stdout is not None
+            producer.stdout.close()
+            assert picker.stdout is not None
+            stdout_bytes = picker.stdout.read()
+            picker.stdout.close()
+            returncode = picker.wait()
+        finally:
+            if picker is not None and picker.poll() is None:
+                picker.terminate()
+                with suppress(subprocess.TimeoutExpired):
+                    picker.wait(timeout=1)
+            if producer.poll() is None:
+                producer.terminate()
+                try:
+                    producer.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    producer.kill()
+                    producer.wait()
+    else:
+        picker = subprocess.Popen(
+            fzf_cmd,
+            cwd=root,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        )
+        stop_event = threading.Event()
+
+        def _feed() -> None:
+            assert picker.stdin is not None
+            try:
+                for rel_path in iter_walk_paths(root, directory=directory, include_all=include_all):
+                    if stop_event.is_set():
+                        break
+                    picker.stdin.write(os.fsencode(rel_path) + b"\0")
+            except (BrokenPipeError, OSError):
+                pass
+            finally:
+                with suppress(OSError):
+                    picker.stdin.close()
+
+        feeder = threading.Thread(target=_feed, daemon=True)
+        feeder.start()
+        try:
+            assert picker.stdout is not None
+            stdout_bytes = picker.stdout.read()
+            picker.stdout.close()
+            returncode = picker.wait()
+        finally:
+            stop_event.set()
+            if picker.poll() is None:
+                picker.terminate()
+                with suppress(subprocess.TimeoutExpired):
+                    picker.wait(timeout=1)
+            feeder.join(timeout=1)
+
+    if returncode != 0:
+        return [], returncode
+    return _parse_fzf_selection(stdout_bytes, root, directory=directory), 0
 
 
-def resolve_input_path(raw_path: str, directory: bool, fzf_args: list[str], use_fzf: bool) -> Path | None:
-    """Resolve a direct path, falling back to exact basename lookup."""
-    direct_path = Path(raw_path).expanduser()
-    direct_is_valid = direct_path.exists() and (not directory or direct_path.is_dir())
-    picker_available = use_fzf and shutil.which("fzf") is not None
-    search_by_name = picker_available and Path(raw_path).name == raw_path
+def resolve_input_paths(
+    raw_path: str,
+    *,
+    directory: bool,
+    fzf_args: list[str],
+    use_fzf: bool,
+    include_all: bool = False,
+    force_find: bool = False,
+) -> list[Path]:
+    """Resolve an existing local path directly, or fall back to fzf fuzzy path search."""
+    direct_path = Path(raw_path).expanduser() if raw_path else None
+    direct_is_valid = (
+        direct_path is not None
+        and direct_path.exists()
+        and (not directory or direct_path.is_dir())
+    )
 
-    if not search_by_name:
-        if direct_is_valid:
-            return direct_path.resolve()
-        if directory and direct_path.exists():
+    if not force_find and direct_is_valid:
+        assert direct_path is not None
+        return [direct_path.resolve()]
+
+    can_search_query = force_find or (
+        direct_path is not None
+        and not direct_path.is_absolute()
+        and not raw_path.startswith("~")
+    )
+    picker_available = use_fzf and can_search_query and shutil.which("fzf") is not None and _has_tty()
+
+    if not picker_available:
+        if force_find:
+            if not use_fzf:
+                print("fp: --find cannot be used with --no-fzf", file=sys.stderr)
+            elif shutil.which("fzf") is None:
+                print("fp: fzf not found in PATH", file=sys.stderr)
+            else:
+                print("fp: interactive terminal required for --find", file=sys.stderr)
+        elif directory and direct_path is not None and direct_path.exists():
             print(f"can NOT find directory {raw_path}", file=sys.stderr)
         else:
             print(f"can NOT find {raw_path}", file=sys.stderr)
-        return None
+        return []
 
-    matches = find_named_paths(raw_path, Path.cwd(), directory=directory)
-    if direct_is_valid:
-        matches = sorted(set(matches) | {direct_path.resolve()})
-    if not matches:
-        print(f"can NOT find {raw_path}", file=sys.stderr)
-        return None
-    if len(matches) == 1:
-        return matches[0]
-
-    selected = select_with_fzf(matches, raw_path, fzf_args)
-    if selected is not None:
+    selected, returncode = pick_with_fzf(
+        raw_path,
+        Path.cwd().resolve(),
+        directory=directory,
+        include_all=include_all,
+        fzf_args=fzf_args,
+    )
+    if selected:
         return selected
-    print(f"fp: no selection for '{raw_path}'", file=sys.stderr)
-    return None
+    if returncode == 1:
+        if directory:
+            msg = f"can NOT find directory {raw_path}" if raw_path else "can NOT find any directory"
+        else:
+            msg = f"can NOT find {raw_path}" if raw_path else "can NOT find any file"
+        print(msg, file=sys.stderr)
+    else:
+        label = f" for '{raw_path}'" if raw_path else ""
+        print(f"fp: no selection{label}", file=sys.stderr)
+    return []
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -270,7 +427,12 @@ def _parser() -> argparse.ArgumentParser:
         prog="fp",
         description="Print absolute-path URLs for files and directories served by fserver.",
     )
-    parser.add_argument("paths", nargs="*", metavar="PATH", help="file or directory (defaults to the current directory)")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        metavar="PATH",
+        help="path or fuzzy query (defaults to the current directory unless -f/--find is set)",
+    )
     parser.add_argument("--host", default=default_host(), help="server hostname or IP (default: local hostname)")
     parser.add_argument(
         "--port",
@@ -281,15 +443,28 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--scheme", choices=("http", "https"), default="http", help="URL scheme (default: http)")
     parser.add_argument("--format", choices=("text", "json"), default="text", dest="output_format")
     parser.add_argument(
+        "-f",
+        "--find",
+        action="store_true",
+        help="search recursively with fzf (joins PATH args as query; works with no args)",
+    )
+    parser.add_argument(
         "-d",
         "--directory",
         action="store_true",
-        help="only match directories when fzf picks a bare PATH name",
+        help="only match directories",
+    )
+    parser.add_argument(
+        "-a",
+        "--all",
+        action="store_true",
+        dest="include_all",
+        help="include normally excluded directories (.git, .venv, node_modules, etc.) when searching",
     )
     parser.add_argument(
         "--no-fzf",
         action="store_true",
-        help="treat bare PATH names as direct paths instead of searching with fzf",
+        help="treat PATH arguments strictly as direct paths without invoking fzf",
     )
     parser.add_argument(
         "--fzf-arg",
@@ -310,42 +485,49 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    input_paths = args.paths or ["."]
     base_url = f"{args.scheme}://{args.host}:{args.port}"
     results: list[dict[str, object]] = []
     exit_code = 0
 
-    for raw_path in input_paths:
-        path = resolve_input_path(
+    if args.find:
+        queries = [(" ".join(args.paths), True)]
+    else:
+        queries = [(raw_path, False) for raw_path in (args.paths or ["."])]
+
+    for raw_path, force_find in queries:
+        matched_paths = resolve_input_paths(
             raw_path,
             directory=args.directory,
             fzf_args=args.fzf_arg,
             use_fzf=not args.no_fzf,
+            include_all=args.include_all,
+            force_find=force_find,
         )
-        if path is None:
+        if not matched_paths:
             exit_code = 1
             continue
-        html_path: Path | None = None
-        if args.export_html:
-            if path.is_file() and path.suffix.lower() == ".md":
-                try:
-                    html_path = export_markdown_html(path)
-                except Exception as error:  # noqa: BLE001
-                    print(f"can NOT export {raw_path}: {error}", file=sys.stderr)
+        for path in matched_paths:
+            html_path: Path | None = None
+            if args.export_html:
+                if path.is_file() and path.suffix.lower() in MARKDOWN_EXTENSIONS:
+                    try:
+                        html_path = export_markdown_html(path)
+                    except Exception as error:  # noqa: BLE001
+                        print(f"can NOT export {raw_path or path}: {error}", file=sys.stderr)
+                        exit_code = 1
+                else:
+                    print(f"can NOT export {raw_path or path}: expected a Markdown file", file=sys.stderr)
                     exit_code = 1
-            else:
-                print(f"can NOT export {raw_path}: expected a Markdown file", file=sys.stderr)
-                exit_code = 1
-        links = build_links(path, base_url)
-        result: dict[str, object] = {
-            "input": raw_path,
-            "path": str(path),
-            "type": "directory" if path.is_dir() else "file",
-            "links": [{"kind": kind, "url": url} for kind, url in links],
-        }
-        if html_path is not None:
-            result["html_path"] = str(html_path)
-        results.append(result)
+            links = build_links(path, base_url)
+            result: dict[str, object] = {
+                "input": raw_path,
+                "path": str(path),
+                "type": "directory" if path.is_dir() else "file",
+                "links": [{"kind": kind, "url": url} for kind, url in links],
+            }
+            if html_path is not None:
+                result["html_path"] = str(html_path)
+            results.append(result)
 
     if args.output_format == "json":
         print(json.dumps(results, ensure_ascii=False, indent=2))

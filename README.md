@@ -11,7 +11,7 @@
 - 浏览本地目录和文件，目录路径与 URL 直接对应。
 - 目录列表通过 `GET /api/list/{path}` JSON API 加载，前端使用 Tabulator。
 - 目录页、Markdown 页和表格页均可一键复制当前绝对路径。
-- 文件名点击规则：`.md` 打开 Markdown，`.xlsx` 打开电子表格查看器（`/xlsx`），`.tsv`/`.csv` 打开表格查看器（`/tsv`），其他文件直接下载。
+- 文件名点击规则：`.md`/`.markdown` 打开 Markdown，`.xlsx` 打开电子表格查看器（`/xlsx`），`.tsv`/`.csv` 打开表格查看器（`/tsv`），`.html`/`.htm`/`.svg`/图片/PDF/音视频通过 `/view` 浏览器内联渲染，代码/文本文件打开 `/code`，其余二进制文件通过 `/download` 附件下载。
 - list 与 Markdown 页面共用同一套面包屑组件，长路径可横向滚动。
 - 将文件拖拽或通过 API 上传到指定目录。
 - 下载原始文件。
@@ -148,21 +148,21 @@ Markdown 文件会输出预览和交互式 HTML 下载地址；表格文件会�
 fp --host bddwd-acg-tge43qlalf9.bddwd.baidu.com --port 8113 README.md
 fp --format json README.md
 fp --html README.md              # 在 README.md 旁生成 README.html
-fp -d templates                  # 按名称查找目录
+fp review                        # 本地不存在时，用 fzf 按路径模糊查找（唯一命中直接输出）
+fp b3/review                     # 支持带路径片段的模糊查找
+fp -f                            # 直接拉起 fzf 交互选文件（支持 Tab 多选）
+fp -f b3 review                  # 多词模糊搜索（等价于 fzf --query "b3 review"）
+fp -d templates                  # 仅搜索目录
+fp -a -f config                  # 包含默认排除的噪音目录（.git/.venv/node_modules 等）
 ```
 
 `--html`（别名 `--export-html`）会使用与 `/md/` 页面相同的渲染器，将每个 Markdown 输入直接转换成同目录、同名的 `.html` 文件；若目标已存在则覆盖。
 
-安装了 `fzf` 时，不带目录分隔符的裸文件名会按完整 basename 递归查找，当前目录里的同名文件也计入候选；
-只有唯一结果时直接使用，有多个结果时进入选择器。例如当前目录和子目录都有 `data.tsv`：
-
-```bash
-fp data.tsv
-```
-
-没有 `fzf` 时行为保持原样：只把参数当作直接路径。也可以显式使用 `--no-fzf` 恢复这一行为。
-`fd` 是可选加速项，存在时用于查找，否则回退到文件系统遍历。可通过可重复的
-`--fzf-arg` 向 `fzf` 透传参数。
+查找规则：
+- 本地直接存在的路径（含相对路径、`~`、`.`/`..`）会**直接命中**，不扫描目录树；需要强制跨目录搜同名文件时用 `fp -f <词>`。
+- 本地不存在的相对词/路径片段在交互终端且安装了 `fzf` 时，会流式喂给 `fzf`（`--query <词> --select-1 --exit-0 --multi`）：唯一命中自动选中，多命中弹出选择器（可 Tab 多选），0 命中直接退出报错。
+- 扫描默认不按 `.gitignore` 屏蔽产物/数据目录（如 `runs/`、`data/`、`*.xlsx`、`*.csv`），仅排除 `.git`/`.venv`/`node_modules`/`__pycache__` 等噪音目录；加 `-a/--all` 可放开全部目录。
+- 没有 `fzf`、非交互终端或传入 `--no-fzf` 时，只把参数当作直接路径。`fd` 存在时用于流式加速，否则回退到剪枝后的文件系统遍历。可通过可重复的 `--fzf-arg` 向 `fzf` 透传参数。
 
 可通过 `--host`、`--port` 和 `--scheme` 覆盖服务器地址，默认值为本机主机名、`8113` 和 `http`。macOS 默认使用 `socket.gethostname()`，避免 `socket.getfqdn()` 将回环地址反向解析为 `1.0.0.127.in-addr.arpa`。
 
@@ -170,8 +170,11 @@ fp data.tsv
 
 ### 浏览和查看
 
-- `GET /list/{path}`：浏览目录；如果是 `.md`、`.tsv`、`.csv` 或 `.xlsx` 文件则跳转预览，其他文件跳转下载。
-- `GET /api/list/{path}`：返回绝对路径、目录项、元数据、面包屑和文件默认打开/预览/下载 URL。
+- `GET /open/{path}`：智能打开路径（支持 `~` 展开和 `:line[:col]` / `:start-end` 行号定位，带行号的文本文件直达 `/code`；可选 `?view=code|view|raw|download|md|tsv|xlsx` 覆盖默认视图）。
+- `GET /list/{path}`：浏览目录；若为文件则按默认规则跳转到对应查看器或下载。
+- `GET /api/list/{path}`：返回绝对路径、目录项、元数据、面包屑和文件默认打开/预览/源码/下载 URL。
+- `GET /view/{path}`：按文件 MIME 类型内联返回，供浏览器直接渲染 HTML、SVG、图片、PDF、音视频等。
+- `GET /code/{path}`：带行号、语法高亮和大文件分页的代码/文本查看器。
 - `GET /xlsx/{path}`：电子表格查看器（专用于 `.xlsx`）。
   - `sheet`：指定 Sheet 名称或索引。
   - `row_start` / `row_limit`：分页起始行与每页行数（默认 `0` / `500`，`-1` 为全部）。
@@ -192,7 +195,7 @@ fp data.tsv
 
 ### 下载和导出
 
-- `GET /download/{path}`：下载原始文件。
+- `GET /download/{path}`：以附件形式（`Content-Disposition: attachment`）下载原始文件。
 - `GET /excel/{path}`：将表格文件转换为 Excel 后下载。
 
 ### 工具接口

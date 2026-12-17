@@ -228,6 +228,39 @@ class ListApiTests(unittest.TestCase):
 
             self.assertEqual(xlsx_response.template.name, "xlsx.html")
 
+    def test_inline_viewable_and_markdown_files_expose_view_code_and_download_urls(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / "review.html").write_text("<h1>ok</h1>", encoding="utf-8")
+            (root / "diagram.svg").write_text("<svg/>", encoding="utf-8")
+            (root / "photo.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00")
+            (root / "notes.markdown").write_text("# hi\n", encoding="utf-8")
+            (root / "dockerfile").write_text("FROM alpine\n", encoding="utf-8")
+            (root / ".env.local").write_text("A=1\n", encoding="utf-8")
+
+            files = {
+                item["name"]: item
+                for item in fserver.get_directory_contents(root)
+            }
+
+            self.assertEqual(files["review.html"]["url"], fserver._route_url("/view", root / "review.html"))
+            self.assertEqual(files["review.html"]["preview_url"], files["review.html"]["url"])
+            self.assertEqual(files["review.html"]["code_url"], fserver._route_url("/code", root / "review.html"))
+            self.assertEqual(files["review.html"]["download_url"], fserver._route_url("/download", root / "review.html"))
+
+            self.assertEqual(files["diagram.svg"]["url"], fserver._route_url("/view", root / "diagram.svg"))
+            self.assertEqual(files["diagram.svg"]["code_url"], fserver._route_url("/code", root / "diagram.svg"))
+
+            self.assertEqual(files["photo.png"]["url"], fserver._route_url("/view", root / "photo.png"))
+            self.assertEqual(files["photo.png"]["preview_url"], files["photo.png"]["url"])
+            self.assertNotIn("code_url", files["photo.png"])
+
+            self.assertEqual(files["notes.markdown"]["url"], fserver._route_url("/md", root / "notes.markdown"))
+            self.assertEqual(files["notes.markdown"]["code_url"], fserver._route_url("/code", root / "notes.markdown"))
+
+            self.assertEqual(files["dockerfile"]["url"], fserver._route_url("/code", root / "dockerfile"))
+            self.assertEqual(files[".env.local"]["url"], fserver._route_url("/code", root / ".env.local"))
+
 
 if __name__ == "__main__":
     unittest.main()

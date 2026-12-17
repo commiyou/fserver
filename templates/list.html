@@ -476,11 +476,11 @@
       function fileCategory(name, type) {
         if (type === "dir") return "dir";
         var extension = name.split(".").pop().toLowerCase();
-        if (["md", "markdown"].indexOf(extension) !== -1) return "doc";
-        if (["tsv", "csv", "xls", "xlsx", "json", "ndjson"].indexOf(extension) !== -1) return "table";
+        if (["md", "markdown", "html", "htm", "pdf"].indexOf(extension) !== -1) return "doc";
+        if (["tsv", "csv", "xls", "xlsx", "json", "jsonl", "ndjson"].indexOf(extension) !== -1) return "table";
         if (["py", "js", "ts", "tsx", "jsx", "go", "rs", "java", "sh", "sql"].indexOf(extension) !== -1) return "code";
-        if (["png", "jpg", "jpeg", "gif", "webp", "svg"].indexOf(extension) !== -1) return "image";
-        if (["zip", "tar", "gz", "bz2", "xz", "7z", "rar"].indexOf(extension) !== -1) return "archive";
+        if (["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "ico", "bmp"].indexOf(extension) !== -1) return "image";
+        if (["zip", "tar", "gz", "bz2", "xz", "7z", "rar", "zst"].indexOf(extension) !== -1) return "archive";
         return "file";
       }
 
@@ -547,6 +547,12 @@
           preview.href = row.preview_url;
           preview.textContent = "预览";
           wrapper.appendChild(preview);
+        }
+        if (row.code_url) {
+          var code = document.createElement("a");
+          code.href = row.code_url;
+          code.textContent = "源码";
+          wrapper.appendChild(code);
         }
         var download = document.createElement("a");
         download.href = row.download_url;
