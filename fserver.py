@@ -1316,22 +1316,66 @@ async def get_txt_content(file_path: str) -> PlainTextResponse:
         raise HTTPException(status_code=500, detail=f"读取文件失败: {e}")
 
 
-_IMG_SRC_RE = re.compile(r'(<img\b[^>]*?\bsrc=)(["\'])(.*?)\2', re.IGNORECASE)
+_IMG_SRC_RE = re.compile(r'(<img\b[^>]*?\s+src=)(["\'])(.*?)\2', re.IGNORECASE)
+_A_HREF_RE = re.compile(r'(<a\b[^>]*?\s+href=)(["\'])(.*?)\2', re.IGNORECASE)
+_LINE_FRAGMENT_RE = re.compile(r"^L[1-9]\d*(?:-L?[1-9]\d*)?$", re.IGNORECASE)
+
+
+def _local_file_uri_path(parts: Any) -> Path | None:
+    """Return a normalized local filesystem Path for file:/// or file://localhost/ URIs."""
+    from urllib.parse import unquote
+
+    if parts.scheme.lower() != "file":
+        return None
+    if parts.netloc.lower() not in {"", "localhost"}:
+        return None
+    raw_path = unquote(parts.path)
+    if not raw_path.startswith("/"):
+        return None
+    return Path(os.path.normpath(raw_path))
 
 
 def _rewrite_relative_img_src(html_body: str, base_dir: Path) -> str:
-    """Point relative <img src> values at /view/<absolute path>."""
+    """Point relative and local file:// <img src> values at /view/<absolute path>."""
     from urllib.parse import unquote, urlsplit
 
     def _sub(m: re.Match) -> str:
         src = html_mod.unescape(m.group(3))
         parts = urlsplit(src)
-        if parts.scheme or parts.netloc or src.startswith(("/", "#")) or not parts.path:
+        if parts.scheme.lower() == "file":
+            target = _local_file_uri_path(parts)
+            if target is None:
+                return m.group(0)
+        elif parts.scheme or parts.netloc or src.startswith(("/", "#")) or not parts.path:
             return m.group(0)
-        target = Path(os.path.normpath(base_dir / unquote(parts.path)))
-        return f"{m.group(1)}{m.group(2)}{_route_url('/view', target)}{m.group(2)}"
+        else:
+            target = Path(os.path.normpath(base_dir / unquote(parts.path)))
+        rewritten = html_mod.escape(_route_url("/view", target), quote=True)
+        return f"{m.group(1)}{m.group(2)}{rewritten}{m.group(2)}"
 
     return _IMG_SRC_RE.sub(_sub, html_body)
+
+
+def _rewrite_file_hrefs(html_body: str) -> str:
+    """Rewrite local <a href="file://..."> links to /open/<absolute path>."""
+    from urllib.parse import urlsplit
+
+    def _sub(m: re.Match) -> str:
+        href = html_mod.unescape(m.group(3))
+        parts = urlsplit(href)
+        target = _local_file_uri_path(parts)
+        if target is None:
+            return m.group(0)
+
+        rewritten = _route_url("/open", target)
+        if parts.fragment:
+            if _LINE_FRAGMENT_RE.match(parts.fragment):
+                rewritten = f"{rewritten}?view=code#{parts.fragment}"
+            else:
+                rewritten = f"{rewritten}#{parts.fragment}"
+        return f"{m.group(1)}{m.group(2)}{html_mod.escape(rewritten, quote=True)}{m.group(2)}"
+
+    return _A_HREF_RE.sub(_sub, html_body)
 
 
 _MD_TABLE_RE = re.compile(r"<table(?:\s[^>]*)?>.*?</table>", re.IGNORECASE | re.DOTALL)
@@ -1420,6 +1464,7 @@ async def render_md(request: Request, file_path: str) -> Response:
     is_live_view = "path" in request.scope and request.query_params.get("download") != "1"
     if is_live_view:
         html_body = _rewrite_relative_img_src(html_body, path.resolve().parent)
+        html_body = _rewrite_file_hrefs(html_body)
     html_body = _wrap_markdown_tables(html_body)
 
     toc = getattr(converter, "toc", "")  # "" when no headings found

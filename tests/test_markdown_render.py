@@ -163,6 +163,110 @@ class MarkdownRenderTests(unittest.TestCase):
             self.assertIn('src="./img/demo.png"', export_html)
             self.assertNotIn(f'href="{fserver._route_url("/code", md_path)}"', export_html)
 
+    def test_live_markdown_rewrites_local_file_links_to_open(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            md_path = root / "report.md"
+            md_path.write_text(
+                "\n".join(
+                    [
+                        "# Links",
+                        "",
+                        "- [doc](file:///Users/demo/doc.md)",
+                        "- [range](file:///Users/demo/schedules.md#L129-L143)",
+                        "- [line](file:///Users/demo/schedules.md#L42)",
+                        "- [section](file:///Users/demo/doc.md#overview)",
+                        "- [space](file://localhost/Users/demo/with%20space/%E4%B8%AD%E6%96%87.md)",
+                        "- [remote](file://other-host/share/a.md)",
+                        "- [web](https://example.com)",
+                        "- [rel](./rel.md)",
+                        "- [toc](#links)",
+                        "- `file:///Users/demo/inline.md`",
+                        '- <a data-href="file:///Users/demo/attr.md" href="./rel.md">attr</a>',
+                        "![pic](file:///Users/demo/pic.png)",
+                        "![space](file://localhost/Users/demo/with%20space/%E5%9B%BE.png)",
+                        "![remote](file://other-host/share/pic.png)",
+                        "![web](https://example.com/a.png)",
+                        '<img data-src="file:///Users/demo/lazy.png" src="https://example.com/a.png">',
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            live_request = fserver.Request(
+                {
+                    "type": "http",
+                    "method": "GET",
+                    "path": fserver._route_url("/md", md_path),
+                    "query_string": b"",
+                    "headers": [],
+                }
+            )
+            live_html = asyncio.run(fserver.render_md(live_request, str(md_path))).body.decode("utf-8")
+
+            self.assertIn('href="/open//Users/demo/doc.md"', live_html)
+            self.assertIn('href="/open//Users/demo/schedules.md?view=code#L129-L143"', live_html)
+            self.assertIn('href="/open//Users/demo/schedules.md?view=code#L42"', live_html)
+            self.assertIn('href="/open//Users/demo/doc.md#overview"', live_html)
+            self.assertIn(
+                'href="/open//Users/demo/with%20space/%E4%B8%AD%E6%96%87.md"',
+                live_html,
+            )
+            self.assertIn('href="file://other-host/share/a.md"', live_html)
+            self.assertIn('href="https://example.com"', live_html)
+            self.assertIn('href="./rel.md"', live_html)
+            self.assertIn('href="#links"', live_html)
+            self.assertIn("<code>file:///Users/demo/inline.md</code>", live_html)
+            self.assertIn('<a data-href="file:///Users/demo/attr.md" href="./rel.md">attr</a>', live_html)
+            self.assertIn('src="/view//Users/demo/pic.png"', live_html)
+            self.assertIn('src="/view//Users/demo/with%20space/%E5%9B%BE.png"', live_html)
+            self.assertIn('src="file://other-host/share/pic.png"', live_html)
+            self.assertIn('src="https://example.com/a.png"', live_html)
+            self.assertIn(
+                '<img data-src="file:///Users/demo/lazy.png" src="https://example.com/a.png">',
+                live_html,
+            )
+
+    def test_download_and_export_preserve_file_links(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            md_path = root / "report.md"
+            raw_md = (
+                "# Links\n\n"
+                "[doc](file:///Users/demo/doc.md)\n"
+                "[range](file:///Users/demo/schedules.md#L129-L143)\n"
+                "![pic](file:///Users/demo/pic.png)\n"
+            )
+            md_path.write_text(raw_md, encoding="utf-8")
+
+            export_request = fserver.Request(
+                {
+                    "type": "http",
+                    "method": "GET",
+                    "path": fserver._route_url("/md", md_path),
+                    "query_string": b"download=1",
+                    "headers": [],
+                }
+            )
+            export_html = asyncio.run(fserver.render_md(export_request, str(md_path))).body.decode("utf-8")
+            self.assertIn('href="file:///Users/demo/doc.md"', export_html)
+            self.assertIn('href="file:///Users/demo/schedules.md#L129-L143"', export_html)
+            self.assertIn('src="file:///Users/demo/pic.png"', export_html)
+            self.assertNotIn('href="/open/', export_html)
+            self.assertNotIn('src="/view/', export_html)
+
+            rendered_export = asyncio.run(fserver.render_markdown_file(md_path))
+            self.assertIn('href="file:///Users/demo/doc.md"', rendered_export)
+            self.assertIn('href="file:///Users/demo/schedules.md#L129-L143"', rendered_export)
+            self.assertIn('src="file:///Users/demo/pic.png"', rendered_export)
+            self.assertNotIn('href="/open/', rendered_export)
+            self.assertNotIn('src="/view/', rendered_export)
+
+            dl_resp = asyncio.run(fserver.download_file(str(md_path)))
+            self.assertEqual(Path(dl_resp.path).read_text(encoding="utf-8"), raw_md)
+            self.assertIn("attachment;", dl_resp.headers["content-disposition"])
+
 
 if __name__ == "__main__":
     unittest.main()
