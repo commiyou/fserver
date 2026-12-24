@@ -2,6 +2,7 @@ import argparse
 import codecs
 import datetime
 import html as html_mod
+import http
 import json
 import os
 import re
@@ -10,6 +11,7 @@ import socket
 import sqlite3
 import sys
 import tempfile
+import traceback
 import uuid
 from contextlib import asynccontextmanager, suppress
 from io import BytesIO
@@ -31,10 +33,15 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import PlainTextResponse
+from fastapi.routing import APIRoute
 from fastapi.templating import Jinja2Templates
 from pandas import DataFrame, ExcelWriter
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import FileResponse, JSONResponse, RedirectResponse
+from starlette.routing import Match
 
 from xlsx_viewer import (
     get_workbook_meta,
@@ -213,8 +220,231 @@ async def _lifespan(_app: FastAPI):
             _cleanup_runtime_state(os.getpid())
 
 
+class _GetHeadRoute(APIRoute):
+    """Allow HEAD requests on GET routes without duplicating OpenAPI operations."""
+
+    def matches(self, scope: dict[str, Any]) -> tuple[Match, dict[str, Any]]:
+        if scope["type"] == "http" and scope.get("method") == "HEAD" and "GET" in self.methods:
+            return super().matches({**scope, "method": "GET"})
+        return super().matches(scope)
+
+    async def handle(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] == "http" and scope.get("method") == "HEAD":
+            async def _head_send(message: dict[str, Any]) -> None:
+                if message["type"] == "http.response.body":
+                    message = {**message, "body": b""}
+                await send(message)
+
+            await super().handle(scope, receive, _head_send)
+            return
+        await super().handle(scope, receive, send)
+
+
 app = FastAPI(lifespan=_lifespan)
+app.router.route_class = _GetHeadRoute
 templates = Jinja2Templates(directory="templates")
+
+
+def _format_exception_traceback(exc: BaseException) -> str:
+    """Format an exception (including chained causes/contexts) into a traceback string."""
+    return "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+
+
+def _http_status_phrase(status_code: int) -> str:
+    """Return the standard HTTP reason phrase for a status code."""
+    try:
+        return http.HTTPStatus(status_code).phrase
+    except ValueError:
+        return "Error"
+
+
+def _wants_json_error(request: Request) -> bool:
+    """Return True when the caller is an API endpoint or prefers JSON responses."""
+    if request.url.path.startswith("/api/"):
+        return True
+    accept = request.headers.get("accept", "").lower()
+    return "application/json" in accept and "text/html" not in accept
+
+
+def _wants_html_error(request: Request) -> bool:
+    """Return True when the caller is a browser expecting HTML."""
+    if _wants_json_error(request):
+        return False
+    accept = request.headers.get("accept", "").lower()
+    return "text/html" in accept or "application/xhtml+xml" in accept
+
+
+def _format_detail_text(detail: Any) -> str:
+    """Render an error detail payload as readable text."""
+    if isinstance(detail, str):
+        return detail
+    return json.dumps(detail, ensure_ascii=False, indent=2)
+
+
+def _render_error_html(
+    *,
+    status_code: int,
+    phrase: str,
+    method: str,
+    target: str,
+    error_type: str,
+    detail_text: str,
+    tb_text: str,
+) -> str:
+    """Render a self-contained HTML error page with full Python traceback."""
+    esc = html_mod.escape
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{status_code} {esc(phrase)}</title>
+  <style>
+    body {{
+      margin: 0; padding: 24px; background: #f6f8fa; color: #1f2328;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    }}
+    .card {{
+      max-width: 1100px; margin: 0 auto; background: #fff;
+      border: 1px solid #d0d7de; border-radius: 8px; overflow: hidden;
+      box-shadow: 0 1px 3px rgba(0,0,0,.06);
+    }}
+    .header {{
+      padding: 16px 20px; background: #fff5f5; border-bottom: 1px solid #f5c2c7;
+    }}
+    .status {{
+      display: inline-block; padding: 2px 8px; border-radius: 4px;
+      background: #cf222e; color: #fff; font-weight: 600; font-size: 14px;
+      margin-right: 8px;
+    }}
+    .title {{ font-size: 18px; font-weight: 600; color: #82071e; }}
+    .meta {{
+      margin-top: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px; color: #57606a; word-break: break-all;
+    }}
+    .section {{ padding: 16px 20px; border-top: 1px solid #eaeef2; }}
+    .section:first-of-type {{ border-top: none; }}
+    .label {{ font-size: 12px; font-weight: 600; color: #57606a; text-transform: uppercase; margin-bottom: 8px; }}
+    pre {{
+      margin: 0; padding: 14px 16px; background: #f6f8fa; border: 1px solid #d0d7de;
+      border-radius: 6px; overflow-x: auto; font-size: 13px; line-height: 1.5;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      white-space: pre-wrap; word-break: break-word;
+    }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <div><span class="status">{status_code}</span><span class="title">{esc(phrase)} ({esc(error_type)})</span></div>
+      <div class="meta">{esc(method)} {esc(target)}</div>
+    </div>
+    <div class="section">
+      <div class="label">Detail</div>
+      <pre>{esc(detail_text)}</pre>
+    </div>
+    <div class="section">
+      <div class="label">Traceback</div>
+      <pre>{esc(tb_text)}</pre>
+    </div>
+  </div>
+</body>
+</html>"""
+
+
+def _build_error_response(
+    request: Request,
+    *,
+    status_code: int,
+    detail: Any,
+    exc: BaseException,
+    headers: dict[str, str] | None = None,
+) -> Response:
+    """Return a JSON, HTML, or plain-text error response that always includes the Python traceback."""
+    if status_code in {204, 304}:
+        return Response(status_code=status_code, headers=headers)
+
+    phrase = _http_status_phrase(status_code)
+    root_exc = exc.__cause__ or exc.__context__ or exc
+    error_type = type(root_exc).__name__
+    tb_text = _format_exception_traceback(exc)
+    target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+
+    if _wants_json_error(request):
+        response: Response = JSONResponse(
+            status_code=status_code,
+            content={
+                "detail": detail,
+                "status_code": status_code,
+                "error_type": error_type,
+                "method": request.method,
+                "path": target,
+                "traceback": tb_text,
+            },
+            headers=headers,
+        )
+    else:
+        detail_text = _format_detail_text(detail)
+        if _wants_html_error(request):
+            html = _render_error_html(
+                status_code=status_code,
+                phrase=phrase,
+                method=request.method,
+                target=target,
+                error_type=error_type,
+                detail_text=detail_text,
+                tb_text=tb_text,
+            )
+            response = Response(
+                content=html,
+                status_code=status_code,
+                media_type="text/html; charset=utf-8",
+                headers=headers,
+            )
+        else:
+            text = (
+                f"HTTP {status_code} {phrase} ({error_type})\n"
+                f"Request: {request.method} {target}\n"
+                f"Detail: {detail_text}\n\n"
+                f"{tb_text}"
+            )
+            response = PlainTextResponse(text, status_code=status_code, headers=headers)
+
+    if request.method == "HEAD":
+        response.body = b""
+    return response
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_exception_handler(request: Request, exc: StarletteHTTPException) -> Response:
+    return _build_error_response(
+        request,
+        status_code=exc.status_code,
+        detail=exc.detail,
+        exc=exc,
+        headers=exc.headers,
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_exception_handler(request: Request, exc: RequestValidationError) -> Response:
+    return _build_error_response(
+        request,
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail=jsonable_encoder(exc.errors()),
+        exc=exc,
+    )
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request: Request, exc: Exception) -> Response:
+    detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+    return _build_error_response(
+        request,
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail=detail,
+        exc=exc,
+    )
 
 
 def _quote_route_path(path: Path) -> str:
@@ -633,7 +863,7 @@ async def download_excel(
             },
         )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e)) from None
+        raise HTTPException(status_code=500, detail=str(e)) from e
 
 
 @app.get("/view/{file_path:path}", name="view")
@@ -1313,7 +1543,7 @@ async def get_txt_content(file_path: str) -> PlainTextResponse:
             content = await f.read()
         return PlainTextResponse(content)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"读取文件失败: {e}")
+        raise HTTPException(status_code=500, detail=f"读取文件失败: {e}") from e
 
 
 _IMG_SRC_RE = re.compile(r'(<img\b[^>]*?\s+src=)(["\'])(.*?)\2', re.IGNORECASE)
@@ -2682,10 +2912,10 @@ async def get_tsv_cell_content(
     try:
         cell_value = df.iloc[row_index, col_index]
         return JSONResponse({"content": str(cell_value)})
-    except IndexError:
-        raise HTTPException(status_code=400, detail="Row or column index out of bounds.")
+    except IndexError as e:
+        raise HTTPException(status_code=400, detail="Row or column index out of bounds.") from e
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error retrieving cell content: {e}")
+        raise HTTPException(status_code=500, detail=f"Error retrieving cell content: {e}") from e
 
 
 def get_db_connection(db_path: str):
@@ -2799,8 +3029,8 @@ async def json_viewer(content: str = Query(..., description="JSON content to dis
 </body>
 </html>"""
         return Response(content=html_content, media_type="text/html")
-    except json.JSONDecodeError:
-        raise HTTPException(status_code=400, detail="Invalid JSON content")
+    except json.JSONDecodeError as e:
+        raise HTTPException(status_code=400, detail="Invalid JSON content") from e
 
 
 def main(argv: list[str] | None = None) -> None:
