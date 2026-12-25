@@ -14,6 +14,7 @@ import tempfile
 import traceback
 import uuid
 from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 from typing import Annotated, Any, Optional
@@ -21,6 +22,8 @@ from typing import Annotated, Any, Optional
 import aiofiles
 import human_readable
 import markdown as md_lib
+from markdown.extensions import Extension as MdExtension
+from markdown.preprocessors import Preprocessor as MdPreprocessor
 import pandas as pd
 from cachetools import TTLCache
 from fastapi import (
@@ -229,13 +232,13 @@ class _GetHeadRoute(APIRoute):
         return super().matches(scope)
 
     async def handle(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope["type"] == "http" and scope.get("method") == "HEAD":
+        if scope["type"] == "http" and scope.get("method") == "HEAD" and "GET" in self.methods:
             async def _head_send(message: dict[str, Any]) -> None:
                 if message["type"] == "http.response.body":
                     message = {**message, "body": b""}
                 await send(message)
 
-            await super().handle(scope, receive, _head_send)
+            await self.app(scope, receive, _head_send)
             return
         await super().handle(scope, receive, send)
 
@@ -1651,6 +1654,425 @@ def _mermaid_fence(source, language, css_class, options, md, **kwargs):
     )
 
 
+_MD_SINGLE_BQ_RE = re.compile(r"^[ ]{0,3}>[ ]?")
+_MD_FENCE_OPEN_RE = re.compile(r"^( *)(`{3,}|~{3,})(.*)$")
+_MD_MATH_DELIM_RE = re.compile(r"^( *)\$\$[ ]*$")
+_MD_HR_BODY_RE = re.compile(r"^ {0,3}(?:(?:\*[ ]*){3,}|(?:-[ ]*){3,}|(?:_[ ]*){3,})$")
+_MD_LIST_ITEM_RE = re.compile(r"^( *)((?:[*+-])|(?:\d{1,9}\.))( +)(.*)$")
+_MD_HEADING_RE = re.compile(r"^ {0,3}#{1,6}(?:[ ]|$)")
+_MD_RAW_HTML_OPEN_RE = re.compile(r"^ {0,3}<(pre|script|style)(?=[\s>/]|$)", re.IGNORECASE)
+_MD_HTML_COMMENT_OPEN_RE = re.compile(r"^ {0,3}<!--")
+_MD_HTML_COMMENT_CLOSE_RE = re.compile(r"-->")
+
+
+@dataclass
+class _MdListFrame:
+    orig_indent: int
+    min_child_col: int
+    content_col: int
+    kind: str  # "ul" or "ol"
+    target_indent: int
+
+
+@dataclass
+class _MdFenceState:
+    bq_depth: int
+    orig_indent: int
+    shift: int
+    close_re: re.Pattern[str]
+
+
+@dataclass
+class _MdChildBlockState:
+    min_indent: int
+    shift: int
+    is_para: bool
+
+
+def _normalize_md_list_indents(lines: list[str], tab_length: int = 4) -> list[str]:
+    """Normalize CommonMark/GFM list indentation (e.g. 2/3 spaces) to tab_length multiples.
+
+    Python-Markdown requires `tab_length` (4) spaces per nesting level. Rewriting
+    list items and their indented child blocks before fence/block parsing keeps
+    2-space and 3-space nested lists compatible while leaving 4-space documents,
+    fenced code blocks, and raw HTML blocks intact.
+    """
+    out: list[str] = []
+    stack: list[_MdListFrame] = []
+    fence: _MdFenceState | None = None
+    child_block: _MdChildBlockState | None = None
+    raw_html_end_re: re.Pattern[str] | None = None
+    bq_depth = 0
+    seen_blank = False
+    prev_is_para = False
+    block_start_indent: int | None = None
+
+    def reset_list() -> None:
+        nonlocal stack, seen_blank, child_block
+        stack = []
+        seen_blank = False
+        child_block = None
+
+    def split_bq(
+        line: str, current_depth: int, has_list: bool, list_min_col: int
+    ) -> tuple[str, int, str]:
+        pos = 0
+        depth = 0
+        while depth < current_depth:
+            match = _MD_SINGLE_BQ_RE.match(line, pos)
+            if not match:
+                break
+            pos = match.end()
+            depth += 1
+        while True:
+            rem = line[pos:]
+            if has_list and depth == current_depth:
+                rem_indent = len(rem) - len(rem.lstrip(" "))
+                if rem.strip() != "" and rem_indent >= list_min_col:
+                    break
+            match = _MD_SINGLE_BQ_RE.match(line, pos)
+            if not match:
+                break
+            pos = match.end()
+            depth += 1
+        return line[:pos], depth, line[pos:]
+
+    def find_owner(indent: int) -> int:
+        for i in range(len(stack) - 1, -1, -1):
+            if indent >= stack[i].min_child_col:
+                return i
+        return -1
+
+    def emit_blank(bq_prefix: str) -> None:
+        nonlocal block_start_indent
+        out.append(bq_prefix.rstrip() if bq_prefix else "")
+        block_start_indent = None
+
+    def emit_line(bq_prefix: str, new_body: str) -> None:
+        nonlocal block_start_indent
+        if block_start_indent is None and new_body.strip() != "":
+            block_start_indent = len(new_body) - len(new_body.lstrip(" "))
+        out.append(bq_prefix + new_body)
+
+    def can_interrupt_para(kind: str, marker: str, rest: str) -> bool:
+        # CommonMark §5.2: only non-empty unordered items or `1.` may interrupt a paragraph.
+        return bool(rest.strip()) and (kind == "ul" or marker == "1.")
+
+    def open_protected_block(
+        bq_prefix: str,
+        line_bq_depth: int,
+        body: str,
+        indent: int,
+        close_re: re.Pattern[str],
+    ) -> bool:
+        nonlocal fence, child_block, seen_blank, prev_is_para
+        if not stack:
+            if indent <= 3:
+                fence = _MdFenceState(line_bq_depth, indent, 0, close_re)
+                prev_is_para = False
+                emit_line(bq_prefix, body)
+                return True
+            return False
+        owner = find_owner(indent)
+        if owner == -1 and indent <= 3:
+            if block_start_indent is not None and indent < block_start_indent:
+                emit_blank(bq_prefix)
+            reset_list()
+            fence = _MdFenceState(line_bq_depth, indent, 0, close_re)
+            prev_is_para = False
+            emit_line(bq_prefix, body)
+            return True
+        if owner >= 0 and indent <= stack[owner].content_col + 3:
+            del stack[owner + 1:]
+            child_block = None
+            target_col = (owner + 1) * tab_length
+            shift = max(0, target_col - indent)
+            fence = _MdFenceState(line_bq_depth, indent, shift, close_re)
+            seen_blank = False
+            prev_is_para = False
+            emit_line(bq_prefix, (" " * shift) + body)
+            return True
+        return False
+
+    for line in lines:
+        if raw_html_end_re is not None:
+            out.append(line)
+            if raw_html_end_re.search(line):
+                raw_html_end_re = None
+                block_start_indent = None
+            continue
+
+        if fence is not None:
+            bq_prefix, line_bq_depth, body = split_bq(line, fence.bq_depth, False, 0)
+            if line_bq_depth < fence.bq_depth:
+                fence = None
+                reset_list()
+                bq_depth = line_bq_depth
+                block_start_indent = None
+            else:
+                if line_bq_depth > fence.bq_depth:
+                    bq_prefix, line_bq_depth, body = split_bq(line, fence.bq_depth, True, 0)
+                if body.strip() == "":
+                    out.append(bq_prefix.rstrip() if bq_prefix else "")
+                    continue
+                body_indent = len(body) - len(body.lstrip(" "))
+                is_close = (
+                    fence.close_re.match(body) is not None
+                    and body_indent <= fence.orig_indent + 3
+                )
+                if fence.shift > 0:
+                    out.append(bq_prefix + (" " * fence.shift) + body)
+                else:
+                    out.append(line)
+                if is_close:
+                    fence = None
+                continue
+
+        bq_prefix, line_bq_depth, body = split_bq(
+            line,
+            bq_depth,
+            bool(stack),
+            stack[0].min_child_col if stack else 0,
+        )
+
+        if line_bq_depth != bq_depth:
+            reset_list()
+            prev_is_para = False
+            block_start_indent = None
+            bq_depth = line_bq_depth
+
+        if body.strip() == "":
+            if stack:
+                seen_blank = True
+            child_block = None
+            prev_is_para = False
+            block_start_indent = None
+            out.append(line)
+            continue
+
+        body_indent = len(body) - len(body.lstrip(" "))
+
+        if not stack and line_bq_depth == 0:
+            if _MD_HTML_COMMENT_OPEN_RE.match(body):
+                out.append(line)
+                prev_is_para = False
+                block_start_indent = None
+                if "-->" not in body:
+                    raw_html_end_re = _MD_HTML_COMMENT_CLOSE_RE
+                continue
+            html_match = _MD_RAW_HTML_OPEN_RE.match(body)
+            if html_match:
+                tag = html_match.group(1)
+                end_re = re.compile(rf"</{tag}\s*>", re.IGNORECASE)
+                out.append(line)
+                prev_is_para = False
+                block_start_indent = None
+                if not end_re.search(body):
+                    raw_html_end_re = end_re
+                continue
+
+        math_match = _MD_MATH_DELIM_RE.match(body)
+        if math_match and open_protected_block(
+            bq_prefix, line_bq_depth, body, len(math_match.group(1)), _MD_MATH_DELIM_RE
+        ):
+            continue
+
+        fence_match = _MD_FENCE_OPEN_RE.match(body)
+        if fence_match and not (
+            fence_match.group(2).startswith("`") and "`" in fence_match.group(3)
+        ):
+            fence_indent = len(fence_match.group(1))
+            fence_char = fence_match.group(2)[0]
+            fence_len = len(fence_match.group(2))
+            close_re = re.compile(
+                r"^( *)" + re.escape(fence_char) + "{" + str(fence_len) + r",}[ ]*$"
+            )
+            if open_protected_block(bq_prefix, line_bq_depth, body, fence_indent, close_re):
+                continue
+
+        if _MD_HR_BODY_RE.match(body):
+            if block_start_indent is not None and body_indent < block_start_indent:
+                emit_blank(bq_prefix)
+            reset_list()
+            prev_is_para = False
+            emit_line(bq_prefix, body)
+            continue
+
+        list_match = _MD_LIST_ITEM_RE.match(body)
+        if list_match:
+            orig_indent = len(list_match.group(1))
+            marker = list_match.group(2)
+            sep = list_match.group(3)
+            rest = list_match.group(4)
+            kind = "ol" if marker.endswith(".") else "ul"
+            sep_width = 1 if (rest == "" or len(sep) >= 5) else len(sep)
+            content_col = orig_indent + len(marker) + sep_width
+            min_child_col = min(content_col, orig_indent + tab_length)
+
+            if not stack:
+                if orig_indent <= 3:
+                    if not prev_is_para:
+                        stack.append(_MdListFrame(orig_indent, min_child_col, content_col, kind, 0))
+                        seen_blank = False
+                        prev_is_para = False
+                        emit_line(bq_prefix, body)
+                        continue
+                    if can_interrupt_para(kind, marker, rest):
+                        emit_blank(bq_prefix)
+                        stack.append(_MdListFrame(orig_indent, min_child_col, content_col, kind, 0))
+                        seen_blank = False
+                        prev_is_para = False
+                        emit_line(bq_prefix, body)
+                        continue
+                prev_is_para = orig_indent <= 3
+                emit_line(bq_prefix, body)
+                continue
+
+            owner = find_owner(orig_indent)
+            if owner >= 0 and orig_indent >= stack[owner].content_col + tab_length:
+                # Indented code inside stack[owner], not a nested list item.
+                pass
+            else:
+                in_child_para = (
+                    child_block is not None
+                    and child_block.is_para
+                    and not seen_blank
+                    and orig_indent >= child_block.min_indent
+                )
+                if in_child_para and not can_interrupt_para(kind, marker, rest):
+                    # Stay in the child paragraph (e.g. "2026. ..." cannot interrupt).
+                    pass
+                else:
+                    child_block = None
+                    popped: list[_MdListFrame] = []
+                    while stack and orig_indent < stack[-1].min_child_col:
+                        popped.append(stack.pop())
+
+                    if not stack:
+                        if orig_indent <= 3:
+                            same_level_switched = bool(popped) and popped[-1].kind != kind
+                            dedented_from_block = (
+                                block_start_indent is not None and 0 < block_start_indent
+                            )
+                            if (
+                                same_level_switched or dedented_from_block or in_child_para
+                            ) and not seen_blank:
+                                emit_blank(bq_prefix)
+                            stack.append(
+                                _MdListFrame(orig_indent, min_child_col, content_col, kind, 0)
+                            )
+                            seen_blank = False
+                            prev_is_para = False
+                            emit_line(bq_prefix, body)
+                            continue
+                        reset_list()
+                        emit_line(bq_prefix, body)
+                        continue
+
+                    depth = len(stack)
+                    target_indent = depth * tab_length
+                    same_level_switched = bool(popped) and popped[-1].kind != kind
+                    dedented_from_block = (
+                        block_start_indent is not None and target_indent < block_start_indent
+                    )
+                    if (
+                        same_level_switched or dedented_from_block or in_child_para
+                    ) and not seen_blank:
+                        emit_blank(bq_prefix)
+                    stack.append(
+                        _MdListFrame(
+                            orig_indent, min_child_col, content_col, kind, target_indent
+                        )
+                    )
+                    seen_blank = False
+                    prev_is_para = False
+                    emit_line(bq_prefix, (" " * target_indent) + marker + sep + rest)
+                    continue
+
+        if stack:
+            if child_block is not None and not seen_blank:
+                if body_indent >= child_block.min_indent:
+                    new_indent = body_indent + child_block.shift
+                    emit_line(bq_prefix, (" " * new_indent) + body.lstrip(" "))
+                    continue
+                if _MD_HEADING_RE.match(body):
+                    if block_start_indent is not None and body_indent < block_start_indent:
+                        emit_blank(bq_prefix)
+                    reset_list()
+                    prev_is_para = False
+                    emit_line(bq_prefix, body)
+                    continue
+                emit_line(bq_prefix, body)
+                continue
+
+            if not seen_blank:
+                if _MD_HEADING_RE.match(body) and body_indent <= 3:
+                    if block_start_indent is not None and body_indent < block_start_indent:
+                        emit_blank(bq_prefix)
+                    reset_list()
+                    prev_is_para = False
+                    emit_line(bq_prefix, body)
+                    continue
+                top = stack[-1]
+                if top.target_indent > 0 and body_indent >= top.min_child_col:
+                    emit_line(bq_prefix, (" " * top.target_indent) + body.lstrip(" "))
+                else:
+                    emit_line(bq_prefix, body)
+                continue
+
+            owner = find_owner(body_indent)
+            if owner == -1:
+                reset_list()
+                prev_is_para = not _MD_HEADING_RE.match(body)
+                emit_line(bq_prefix, body)
+                continue
+
+            del stack[owner + 1:]
+            frame = stack[owner]
+            target_child = (owner + 1) * tab_length
+            is_indented_code = body_indent >= frame.content_col + tab_length
+            if is_indented_code:
+                parent_shift = target_child - (frame.orig_indent + tab_length)
+                if body_indent < target_child + tab_length:
+                    new_indent = (
+                        target_child
+                        + tab_length
+                        + max(0, body_indent - (frame.content_col + tab_length))
+                    )
+                else:
+                    new_indent = body_indent + max(0, parent_shift)
+            else:
+                new_indent = max(target_child, body_indent)
+
+            shift = new_indent - body_indent
+            stripped = body.lstrip(" ")
+            is_child_para = (
+                not is_indented_code
+                and not _MD_HEADING_RE.match(stripped)
+                and not stripped.startswith(">")
+            )
+            child_block = _MdChildBlockState(frame.min_child_col, shift, is_child_para)
+            seen_blank = False
+            emit_line(bq_prefix, (" " * new_indent) + stripped)
+            continue
+
+        prev_is_para = not _MD_HEADING_RE.match(body)
+        emit_line(bq_prefix, body)
+
+    return out
+
+
+class _CompatListIndentPreprocessor(MdPreprocessor):
+    def run(self, lines: list[str]) -> list[str]:
+        return _normalize_md_list_indents(lines, tab_length=self.md.tab_length)
+
+
+class _CompatListIndentExtension(MdExtension):
+    def extendMarkdown(self, md: md_lib.Markdown) -> None:
+        # Run after normalize_whitespace (30) and before superfences (25) / html_block (20).
+        md.preprocessors.register(_CompatListIndentPreprocessor(md), "compat_list_indent", 28)
+
+
 def _new_md_converter() -> md_lib.Markdown:
     """Markdown converter: math, mermaid and code are separated at parse time."""
     return md_lib.Markdown(
@@ -1661,6 +2083,8 @@ def _new_md_converter() -> md_lib.Markdown:
             "nl2br",
             "pymdownx.superfences",
             "pymdownx.arithmatex",
+            "sane_lists",
+            _CompatListIndentExtension(),
         ],
         extension_configs={
             "toc": {"title": "目录"},
